@@ -3,8 +3,10 @@
 // 2026-11-29): +1 (956) 545-7156 (waId 19565457156) NO debe
 // recibir ninguna respuesta del asistente de JMP. Si escribe,
 // se le ignora por completo: sin respuesta, sin conversación,
-// sin mensajes guardados y sin needsHuman. Además se intenta
-// el bloqueo a nivel de Meta/WhatsApp (best effort).
+// sin mensajes guardados y sin needsHuman. Lo único que queda
+// es el registro del intento en el estado (intentosBloqueados)
+// para que la vigilancia externa avise a Jesus. Además se
+// intenta el bloqueo a nivel de Meta/WhatsApp (best effort).
 // El bloqueo es preventivo: ese número nunca ha escrito.
 // Correr: node tests/numero-bloqueado.test.js
 // ============================================================
@@ -67,6 +69,16 @@ function msgTexto(from, id, body) {
   check('B2-b: el total de conversaciones no cambió',
     db.listConversations().length === conversacionesAntes,
     `antes=${conversacionesAntes} ahora=${db.listConversations().length}`);
+  const intentos = db.listIntentosBloqueados();
+  check('B2-c: cada intento quedó registrado en el estado (intentosBloqueados)',
+    intentos.length === 2 && intentos.every((i) => i.waId === BLOQUEADO),
+    JSON.stringify(intentos));
+  check('B2-d: el registro trae el texto y un timestamp ISO válido por mensaje',
+    intentos.length === 2 &&
+      intentos[0].text === 'Hola, quiero cotizar concreto' &&
+      intentos[1].text === 'necesito ayuda, quiero hablar con una persona' &&
+      intentos.every((i) => i.at && !Number.isNaN(Date.parse(i.at))),
+    JSON.stringify(intentos));
 
   // -------------------------------------------------------------
   // (3) El bloqueo en Meta sin credenciales NUNCA lanza: devuelve

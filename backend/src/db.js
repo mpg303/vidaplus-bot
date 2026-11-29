@@ -48,6 +48,10 @@ function vacia() {
     prompts: [],       // PROMPTS instalados desde el panel (sección «🧩 Prompts», orden del dueño 2026-11-03):
                        // [{ id, nombre, texto, activo, creadoEn, actualizadoEn }] — a lo sumo UNO activo a la vez;
                        // la capa services/iaPrompts.js lo usa solo en mensajes «otro» y solo si hay clave IA.
+    intentosBloqueados: [], // INTENTOS DE NÚMEROS BLOQUEADOS (orden de Jesus, 2026-11-29): una entrada por cada
+                       // mensaje que llega de un número de config.NUMEROS_BLOQUEADOS: { waId, at, text }.
+                       // El asistente NO les responde ni crea conversación; el registro queda en el estado
+                       // (Supabase) para que la vigilancia externa avise a Jesus. Se conservan los últimos 100.
   };
 }
 
@@ -70,6 +74,7 @@ function load() {
   if (!cache.replies) cache.replies = {}; // bases creadas antes del editor de respuestas
   if (!Array.isArray(cache.orders)) cache.orders = []; // bases creadas antes del registro de órdenes
   if (!Array.isArray(cache.prompts)) cache.prompts = []; // bases creadas antes de la sección de prompts
+  if (!Array.isArray(cache.intentosBloqueados)) cache.intentosBloqueados = []; // bases creadas antes del registro de intentos bloqueados
   return cache;
 }
 
@@ -248,6 +253,31 @@ function getConversation(id) {
 
 function getConversationByWaId(waId) {
   return load().conversations.find((x) => x.waId === waId) || null;
+}
+
+/**
+ * Registra un mensaje entrante de un número BLOQUEADO
+ * (config.NUMEROS_BLOQUEADOS) SIN responderle y SIN crear
+ * conversación: solo deja constancia en el estado (que vive en
+ * Supabase, fila «bot_db» de jmp_state) para que la vigilancia
+ * externa avise a Jesus una vez por mensaje.
+ * Entrada: { waId, at (timestamp ISO), text }. Se conservan
+ * las últimas 100 entradas.
+ */
+function registrarIntentoBloqueado(waId, texto) {
+  const data = load();
+  const entrada = { waId, at: new Date().toISOString(), text: texto || '' };
+  data.intentosBloqueados.push(entrada);
+  if (data.intentosBloqueados.length > 100) {
+    data.intentosBloqueados = data.intentosBloqueados.slice(-100);
+  }
+  save();
+  return entrada;
+}
+
+/** Copia de los intentos de números bloqueados registrados. */
+function listIntentosBloqueados() {
+  return load().intentosBloqueados.slice();
 }
 
 function listConversations() {
@@ -867,6 +897,8 @@ module.exports = {
   getReplyOverrides,
   setReplyOverride,
   clearReplyOverride,
+  registrarIntentoBloqueado,
+  listIntentosBloqueados,
   upsertConversation,
   getConversation,
   getConversationByWaId,

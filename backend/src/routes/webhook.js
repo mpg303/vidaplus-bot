@@ -127,13 +127,21 @@ async function procesarMensajeEntrante(msg, nombrePerfil) {
 
   // 0. NÚMEROS BLOQUEADOS (orden de Jesus, 2026-11-29): silencio
   //    total. No se responde, no se crea conversación, no se guarda
-  //    el mensaje y no se marca needsHuman: como si nunca hubiera
-  //    escrito. Va ANTES de upsertConversation y de cualquier
-  //    respuesta. Además se intenta el bloqueo a nivel de Meta
+  //    el mensaje como parte de ninguna conversación y no se marca
+  //    needsHuman. Va ANTES de upsertConversation y de cualquier
+  //    respuesta. Lo ÚNICO que queda es el registro del intento en
+  //    el estado (data.intentosBloqueados en Supabase, ver db.js)
+  //    para que la vigilancia externa avise a Jesus una vez por
+  //    mensaje. Además se intenta el bloqueo a nivel de Meta
   //    (best effort, sin await: nunca frena ni rompe el webhook;
   //    si Meta ya lo bloqueó, sus mensajes ni siquiera llegarán).
   if (NUMEROS_BLOQUEADOS.includes(waId)) {
     console.log(`[webhook] mensaje IGNORADO de número bloqueado — ${waId}`);
+    try {
+      db.registrarIntentoBloqueado(waId, extraerTexto(msg));
+    } catch (e) {
+      console.error('[webhook] no se pudo registrar el intento bloqueado:', e.message);
+    }
     bloquearUsuarioMeta(waId).catch(() => {});
     return;
   }
