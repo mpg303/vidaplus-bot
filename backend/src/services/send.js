@@ -128,6 +128,55 @@ async function sendDocument(to, mediaId, filename) {
   });
 }
 
+/**
+ * Bloquea a un usuario a nivel de WhatsApp/Meta (best effort).
+ * POST https://graph.facebook.com/{version}/{phone_number_id}/block_users
+ * Si Meta acepta el bloqueo, ese número ya no puede escribirle al
+ * negocio: sus mensajes ni siquiera llegan al webhook. NUNCA lanza:
+ * cualquier fallo (sin credenciales, red, respuesta de Meta) se
+ * registra y se devuelve false, porque el silencio del asistente
+ * NO depende de esto (el webhook ignora al número de todos modos).
+ * Si el bloqueo ya se logró en este proceso, no se repite la llamada.
+ */
+const bloqueosMetaLogrados = new Set();
+async function bloquearUsuarioMeta(waId) {
+  if (!waId || bloqueosMetaLogrados.has(waId)) return bloqueosMetaLogrados.has(waId);
+  if (!listoParaEnviar()) {
+    console.warn('[send] bloqueo en Meta no intentado (faltan credenciales):', waId);
+    return false;
+  }
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/${cfg.graphVersion}/${cfg.metaPhoneNumberId}/block_users`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.metaAccessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          block_users: [{ user_id: waId }],
+        }),
+      }
+    );
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      console.error(
+        '[send] Meta NO bloqueó al usuario', waId, ':',
+        data?.error?.message || `HTTP ${res.status}`
+      );
+      return false;
+    }
+    bloqueosMetaLogrados.add(waId);
+    console.log('[send] usuario bloqueado en Meta/WhatsApp:', waId);
+    return true;
+  } catch (e) {
+    console.error('[send] error al intentar bloquear en Meta a', waId, ':', e.message);
+    return false;
+  }
+}
+
 /** Marca un mensaje entrante como leído (doble check azul). */
 async function markAsRead(messageId) {
   if (!listoParaEnviar() || !messageId) return;
@@ -143,4 +192,4 @@ async function markAsRead(messageId) {
   }
 }
 
-module.exports = { sendText, sendTemplate, markAsRead, listoParaEnviar, uploadMedia, sendDocument };
+module.exports = { sendText, sendTemplate, markAsRead, listoParaEnviar, uploadMedia, sendDocument, bloquearUsuarioMeta };

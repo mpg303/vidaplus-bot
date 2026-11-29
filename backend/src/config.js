@@ -15,6 +15,15 @@ try {
   /* dotenv no instalado: se usan las variables de entorno del sistema */
 }
 
+// ---- Números bloqueados (orden de Jesus, 2026-11-29) ----
+// Números que el asistente IGNORA por completo: si escriben, no se
+// les responde nada, no se crea conversación, no se guarda su
+// mensaje y no se marca needsHuman (ver webhook.js). Además se
+// intenta bloquearlos a nivel de Meta/WhatsApp (ver send.js).
+// Formato: solo dígitos con código de país (el waId de WhatsApp).
+// Para bloquear otro número, basta agregarlo a esta lista.
+const NUMEROS_BLOQUEADOS = ['19565457156'];
+
 // ---- Datos reales del negocio (una sola fuente de verdad) ----
 const NEGOCIO = {
   nombre: 'JMP Concrete and Dispatch LLC',
@@ -100,4 +109,4 @@ function avisoApertura() {
   return '✅ Estamos en horario (24/7), ¡escríbanos cuando guste!';
 }
 
-module.exports = { NEGOCIO, cfg, negocioAbiertoAhora, avisoApertura };
+module.exports = { NEGOCIO, cfg, NUMEROS_BLOQUEADOS, negocioAbiertoAhora, avisoApertura };

@@ -7,8 +7,9 @@
 //   GET /api/cron/*     → tareas programadas (protegido por CRON_SECRET)
 // ============================================================
 const express = require('express');
-const { cfg } = require('./config');
+const { cfg, NUMEROS_BLOQUEADOS } = require('./config');
 const db = require('./db');
+const { bloquearUsuarioMeta } = require('./services/send');
 
 const app = express();
 
@@ -57,6 +58,11 @@ function start() {
     if (!cfg.panelPass) {
       console.warn('[api] AVISO: falta PANEL_PASS. El login del panel no funcionará.');
     }
+    // Bloqueo a nivel de Meta/WhatsApp de los números de la lista
+    // del dueño (best effort: si Meta acepta, esos números ya no
+    // podrán escribirle al negocio). El silencio del asistente no
+    // depende de esto: el webhook los ignora de todos modos.
+    for (const n of NUMEROS_BLOQUEADOS) bloquearUsuarioMeta(n).catch(() => {});
   });
 }
 

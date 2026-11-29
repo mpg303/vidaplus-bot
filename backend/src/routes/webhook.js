@@ -14,9 +14,9 @@
 // ============================================================
 const express = require('express');
 const crypto = require('crypto');
-const { cfg } = require('../config');
+const { cfg, NUMEROS_BLOQUEADOS } = require('../config');
 const db = require('../db');
-const { sendText, markAsRead } = require('../services/send');
+const { sendText, markAsRead, bloquearUsuarioMeta } = require('../services/send');
 const { decidirRespuesta, detectarIdioma } = require('../services/autoReply');
 const iaPrompts = require('../services/iaPrompts');
 const { enviarFormaTarjeta, mensajeInstruccionesForma } = require('../services/formaTarjeta');
@@ -124,6 +124,20 @@ function extraerTexto(msg) {
 
 async function procesarMensajeEntrante(msg, nombrePerfil) {
   const waId = msg.from;
+
+  // 0. NÚMEROS BLOQUEADOS (orden de Jesus, 2026-11-29): silencio
+  //    total. No se responde, no se crea conversación, no se guarda
+  //    el mensaje y no se marca needsHuman: como si nunca hubiera
+  //    escrito. Va ANTES de upsertConversation y de cualquier
+  //    respuesta. Además se intenta el bloqueo a nivel de Meta
+  //    (best effort, sin await: nunca frena ni rompe el webhook;
+  //    si Meta ya lo bloqueó, sus mensajes ni siquiera llegarán).
+  if (NUMEROS_BLOQUEADOS.includes(waId)) {
+    console.log(`[webhook] mensaje IGNORADO de número bloqueado — ${waId}`);
+    bloquearUsuarioMeta(waId).catch(() => {});
+    return;
+  }
+
   const texto = extraerTexto(msg);
   const conv = db.upsertConversation(waId, nombrePerfil);
 
@@ -359,3 +373,7 @@ async function procesarMensajeEntrante(msg, nombrePerfil) {
 }
 
 module.exports = router;
+// Exportado solo para las pruebas de regresión
+// (tests/numero-bloqueado.test.js); el router sigue siendo lo que
+// monta server.js.
+module.exports.procesarMensajeEntrante = procesarMensajeEntrante;
