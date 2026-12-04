@@ -46,14 +46,19 @@
 //      el concreto); solo aparecería si Jesus la agrega a mano.
 // El slump se captura SOLO si el cliente lo menciona (no es una
 // quinta pregunta obligatoria).
-// PRECIO (regla del dueño): el bot NUNCA da ni inventa precios —
-// el precio sale de la cotización de la planta. Si el cliente
-// pregunta el precio («¿cuánto?», «cuánto cuesta», «precio»,
-// «how much»…) en cualquier momento — antes del flujo, a mitad o
-// al final — se le responde en corto que el precio depende de la
-// planta y del mix y que con los datos de su orden se lo confirman
-// enseguida, y el flujo CONTINÚA donde iba (si no había empezado,
-// arranca pidiendo las yardas).
+// PRECIO (regla del dueño, CORRECCIÓN FINAL 2026-12-04 11:24:
+// «Sin precio» / «El precio lo doy yo»): el bot NUNCA da precios
+// ni montos al cliente — ni el precio por yarda de la tabla, ni
+// subtotales ni totales, ni el recargo de tarjeta en dinero. El
+// precio lo da Jesus (el especialista) personalmente. Si el
+// cliente pregunta el precio («¿cuánto?», «cuánto cuesta»,
+// «precio», «how much»…) en cualquier momento — antes del flujo,
+// a mitad o al final — se le responde en corto que un
+// especialista le confirmará el precio por aquí mismo, el caso
+// se marca needsHuman y el flujo CONTINÚA donde iba (si no había
+// empezado, arranca pidiendo las yardas). La tabla de precios
+// sigue existiendo SOLO como dato interno (confirmación armada
+// y registro de órdenes del panel, que revisa el dueño).
 // ============================================================
 const { NEGOCIO, avisoApertura } = require('../config');
 const db = require('../db');
@@ -2725,19 +2730,21 @@ function esPreguntaPrecio(texto) {
 }
 
 /**
- * Respuesta corta sobre el precio cuando AÚN no se conoce el
- * precio de la orden (sin mix o sin dirección de Dallas): no se
- * da ningún número. Si la orden ya trae mix y dirección de
- * Dallas, el precio por yarda SÍ se conoce y se responde
- * concreto (ver lineaPrecioPorYarda) — falla real 2026-11-03
- * 21:19: con la orden ya cerrada (7 yds, 3000 psi, Dallas) el
- * bot evadió «¿Cuánto sale por la yarda?» con esta línea y
- * repitió la pregunta de pago.
+ * Respuesta corta a TODA pregunta de precio (REGLA DEL DUEÑO
+ * 2026-12-04 11:24, corrección final: «Sin precio» / «El precio
+ * lo doy yo»): el bot NUNCA da precios ni montos al cliente —
+ * ni el precio por yarda de la tabla ni totales — en ningún
+ * paso y con ningún dato ya capturado. El precio lo da Jesus
+ * (el especialista) personalmente: la pregunta de precio marca
+ * el caso needsHuman (ver manejarFlujo) y esta es la única
+ * línea que el bot responde sobre el tema. (Sustituye la regla
+ * anterior: cotizar la tabla en Dallas y usar una línea evasiva
+ * sin números cuando el precio «no se conocía».)
  */
 const LINEA_PRECIO =
-  'El precio depende de la dirección del trabajo y del mix. Con los datos de su orden se lo confirmamos enseguida.';
+  'Un especialista le confirmará el precio por aquí mismo.';
 const LINEA_PRECIO_EN =
-  "Price depends on the job address and the mix. With your order details we'll confirm it right away.";
+  'A specialist will confirm the price with you right here.';
 
 /**
  * ¿El cliente pregunta el PRECIO POR YARDA? («¿cuánto sale por
@@ -2757,7 +2764,9 @@ function esPreguntaPrecioPorYarda(texto) {
 }
 
 /**
- * Precio por yarda PUBLICABLE de la orden en curso, o null si
+ * Precio por yarda INTERNO de la orden en curso (ya NO se
+ * publica al cliente desde la regla «Sin precio» del
+ * 2026-12-04; queda como cálculo interno), o null si
  * no se puede dar un número con las reglas del dueño: la tabla
  * es SOLO Dallas (dirección de Dallas ya capturada) y la Pompa
  * mix 50-50 pedida como mix (sin psi base) no tiene precio
@@ -2798,44 +2807,20 @@ function precioYardaDeLaOrden(datos) {
 }
 
 /**
- * Línea con el precio CONCRETO por yarda de la orden (o null si
- * no es publicable, ver precioYardaDeLaOrden). Los precios de
- * la tabla son por yarda ANTES de taxes: todo total los incluye
- * (8.25%), así que la línea lo aclara igual que el resumen
- * («incluye los taxes del 8.25%») pero al revés: «más los
- * taxes del 8.25%».
+ * Línea con el precio por yarda para el cliente: DESACTIVADA
+ * por la regla del dueño del 2026-12-04 («Sin precio / El
+ * precio lo doy yo») — el bot ya NO publica ningún precio por
+ * yarda en ningún caso, así que devuelve siempre null y el
+ * flujo responde la pregunta de precio con la línea del
+ * especialista (LINEA_PRECIO) y escala el caso. Se conserva la
+ * función (y precioYardaDeLaOrden, su cálculo) porque las
+ * rutas del flujo la consultan para decidir si hay «precio
+ * publicable»: con la regla nueva nunca lo hay. Los precios de
+ * la tabla siguen vivos SOLO como dato interno (confirmación
+ * armada y registro de órdenes del panel).
  */
 function lineaPrecioPorYarda(datos, idioma = 'es') {
-  const p = precioYardaDeLaOrden(datos);
-  if (!p) return null;
-  // Con pompa el precio del concreto por yarda va con su
-  // desglose si aplica (trailer: base + $5 del pompa mix) y
-  // NADA más: la pompa no es un servicio de JMP (aclaración
-  // del dueño, 2026-11-04), así que no hay ningún «costo del
-  // servicio de pompa» que confirmar — la orden con pompa
-  // cierra con su total como cualquier otra.
-  if (idioma === 'en') {
-    if (p.par) {
-      return (
-        `💰 *Prices per yard in Dallas (plus ${IMPUESTOS_PCT}% taxes):*\n` +
-        p.par.map((x) => `• ${x.mix}: $${formatearDinero(x.precio)}`).join('\n')
-      );
-    }
-    if (p.uno.base) {
-      return `💰 The price per yard for the *${p.uno.mix}* in Dallas is *$${formatearDinero(p.uno.precio)}* (the ${p.uno.baseMix} mix is $${formatearDinero(p.uno.base)} and the pump mix adds $5.00 per yard), plus ${IMPUESTOS_PCT}% taxes.`;
-    }
-    return `💰 The price per yard for the *${p.uno.mix}* mix in Dallas is *$${formatearDinero(p.uno.precio)}*, plus ${IMPUESTOS_PCT}% taxes.`;
-  }
-  if (p.par) {
-    return (
-      `💰 *Precios por yarda en Dallas (más los taxes del ${IMPUESTOS_PCT}%):*\n` +
-      p.par.map((x) => `• ${x.mix}: $${formatearDinero(x.precio)}`).join('\n')
-    );
-  }
-  if (p.uno.base) {
-    return `💰 El precio por yarda del *${p.uno.mix}* en Dallas es de *$${formatearDinero(p.uno.precio)}* (el mix ${p.uno.baseMix} cuesta $${formatearDinero(p.uno.base)} y el pompa mix suma $5.00 por yarda), más los taxes del ${IMPUESTOS_PCT}%.`;
-  }
-  return `💰 El precio por yarda del mix *${p.uno.mix}* en Dallas es de *$${formatearDinero(p.uno.precio)}*, más los taxes del ${IMPUESTOS_PCT}%.`;
+  return null;
 }
 
 /**
@@ -3788,7 +3773,11 @@ function totalesCotizacion(datos) {
   return total === null ? null : { uno: total };
 }
 
-/** Bloque de precios para el resumen al cliente (null si no hay total). */
+/** Bloque de precios (null si no hay total). INTERNO desde la
+ * regla «Sin precio» del 2026-12-04: ya NO se incluye en el
+ * resumen al cliente; se conserva el cálculo para usos
+ * internos (la orden armada y el registro usan las mismas
+ * funciones de totales). */
 function bloquePreciosResumen(datos, idioma = 'es') {
   const tot = totalesCotizacion(datos);
   if (!tot) return null;
@@ -3832,15 +3821,15 @@ function totalesConRecargoCredito(datos) {
 }
 
 /**
- * Monto que va PRE-LLENADO en el campo «amount» de la forma de
- * autorización de tarjeta (pedido del dueño, 2026-10-31 23:16:
- * «cuando pidan el monto en la aplicación de tarjeta que
- * automáticamente se llene con el monto que ya sabemos»): el
- * total FINAL con el recargo de crédito, SOLO si hay un único
- * monto calculable. Con las cotizaciones en par (2 mixes sin
- * elegir) no hay un solo monto y sin total (fuera de Dallas,
- * «Pompa mix 50-50» sin psi base…) tampoco: la forma va sin
- * pre-llenar, como antes. Null si no aplica.
+ * Monto que IBA pre-llenado en el campo «amount» de la forma
+ * de autorización de tarjeta (pedido del dueño, 2026-10-31
+ * 23:16). DESACTIVADO por la corrección final del dueño del
+ * 2026-12-04 («Sin precio / El precio lo doy yo»): ninguna
+ * decisión le pasa ya un monto a la forma — sale sin
+ * pre-llenar, porque el precio lo da el especialista. Se
+ * conserva la función como cálculo interno (el total FINAL
+ * con el recargo de crédito, solo si hay un único monto
+ * calculable). Null si no aplica.
  */
 function montoFormaTarjeta(datos) {
   const tot = totalesConRecargoCredito(datos);
@@ -3848,7 +3837,9 @@ function montoFormaTarjeta(datos) {
   return tot.uno;
 }
 
-/** Bloque «total con tarjeta de crédito» para el cliente (null si no aplica). */
+/** Bloque «total con tarjeta de crédito» (null si no aplica).
+ * INTERNO desde la regla «Sin precio» del 2026-12-04: ya NO
+ * se muestra al cliente en ningún cierre. */
 function bloqueTotalCredito(datos, idioma = 'es') {
   const tot = totalesConRecargoCredito(datos);
   if (!tot) return null;
@@ -4003,15 +3994,16 @@ function entradaRegistroOrden(conversacion, datos, confirmacionArmada) {
 /** Cierre corto al cliente cuando el flujo queda completo. */
 function resumenCliente(datos, nombre, idioma = 'es') {
   const n = nombre && nombre !== '' ? ` ${nombre}` : '';
-  // Precios de la orden (ronda 11): si la tabla permite el
-  // total, el resumen lo trae como COTIZACIÓN de la tabla.
-  // REGLA DEL DUEÑO (2026-12-04): el precio NO se presenta
-  // como final/firme — el cierre aclara que el precio final
-  // lo confirma un especialista (Jesus lo autoriza); sin
-  // total calculable ya se dice «le confirmamos el precio».
-  const bloquePrecios = bloquePreciosResumen(datos, idioma);
-  // Total final con el 4% si paga con crédito (ronda 14).
-  const bloqueCredito = bloqueTotalCredito(datos, idioma);
+  // SIN PRECIOS AL CLIENTE (REGLA DEL DUEÑO 2026-12-04 11:24,
+  // «Sin precio / El precio lo doy yo»): el resumen ya NO trae
+  // bloque de precios ni total con tarjeta — NINGÚN monto sale
+  // al cliente, haya o no total calculable con la tabla. El
+  // cierre siempre dice que el precio lo confirmará un
+  // especialista (Jesus). Los totales de la tabla siguen
+  // existiendo SOLO en la confirmación armada interna y en el
+  // registro de órdenes del panel (bloquePreciosResumen y
+  // bloqueTotalCredito quedan como funciones internas sin uso
+  // en textos al cliente).
   if (idioma === 'en') {
     return (
       `All set${n}! ✅ Your order is registered:\n` +
@@ -4022,17 +4014,15 @@ function resumenCliente(datos, nombre, idioma = 'es') {
       `• Address: ${datos.direccion}\n` +
       `• Day: ${fechaConDiaSemana(datos.fecha, 'en')} — ${datos.hora}\n` +
       (datos.pago ? `• Payment: ${pagoDisplay(datos.pago, idioma)}\n` : '') +
-      (bloquePrecios
-        ? `\n${bloquePrecios}\n` + (bloqueCredito ? `${bloqueCredito}\n` : '') + `A specialist will confirm the final price with you right here. 🙏\n`
-        : `\nWe'll confirm price and availability right away. ` +
-          `A specialist will help you right here. 🙏\n`) +
+      `\nWe'll confirm price and availability right away. ` +
+      `A specialist will confirm the final price with you right here. 🙏\n` +
       // (Sin línea de «pago por adelantado»: no es regla
       // general — solo Zelle se envía antes de cargar, y eso
       // va en su nota de método. Corrección del dueño,
       // 2026-11-04.)
-      // Nota del método (cheque/Zelle; el crédito ya trae su
-      // total con el cargo en el bloque de arriba), si aplica.
-      (notaMetodoPago(datos.pago, 'en') && !bloqueCredito ? `\n${notaMetodoPago(datos.pago, 'en')}` : '')
+      // Nota del método (cheque/Zelle/crédito — solo trae
+      // porcentajes o instrucciones, jamás montos), si aplica.
+      (notaMetodoPago(datos.pago, 'en') ? `\n${notaMetodoPago(datos.pago, 'en')}` : '')
     );
   }
   return (
@@ -4044,18 +4034,16 @@ function resumenCliente(datos, nombre, idioma = 'es') {
     `• Dirección: ${datos.direccion}\n` +
     `• Día: ${fechaConDiaSemana(datos.fecha, 'es')} — ${datos.hora}\n` +
     (datos.pago ? `• Pago: ${datos.pago}\n` : '') +
-    (bloquePrecios
-      ? `\n${bloquePrecios}\n` + (bloqueCredito ? `${bloqueCredito}\n` : '') + `Un especialista le confirmará el precio final por aquí mismo. 🙏\n`
-      : `\nLe confirmamos precio y disponibilidad en seguida. ` +
-        `Un especialista le atiende por aquí mismo. 🙏\n`) +
+    `\nLe confirmamos precio y disponibilidad en seguida. ` +
+    `Un especialista le confirmará el precio final por aquí mismo. 🙏\n` +
     // (Sin línea de «pago por adelantado»: no es regla
     // general — solo Zelle se envía antes de cargar, y eso
     // va en su nota de método. Corrección del dueño,
     // 2026-11-04.)
     // Nota del método (cheque: taxes 8.25%; Zelle: enviarlo
-    // antes de cargar, al correo de JMP; el crédito ya trae su
-    // total con el cargo en el bloque de precios).
-    (notaMetodoPago(datos.pago, 'es') && !bloqueCredito ? `\n${notaMetodoPago(datos.pago, 'es')}` : '')
+    // antes de cargar, al correo de JMP; crédito: el cargo
+    // por procesamiento del 4% — solo porcentajes, sin montos).
+    (notaMetodoPago(datos.pago, 'es') ? `\n${notaMetodoPago(datos.pago, 'es')}` : '')
   );
 }
 
@@ -4069,10 +4057,12 @@ function resumenCliente(datos, nombre, idioma = 'es') {
  * general, corrección del dueño 2026-11-04). La orden
  * completa, con «Pago:» y totales, queda en la confirmación
  * armada para el dueño.
- * REGLA DEL DUEÑO (2026-12-04): este cierre tampoco presenta
- * el precio como final/firme: su línea final dice que un
- * especialista confirmará el precio final (lo autoriza
- * Jesus), igual que en resumenCliente.
+ * REGLA DEL DUEÑO (2026-12-04, corrección final «Sin
+ * precio»): este cierre NO trae ningún monto — antes llevaba
+ * el «Total con tarjeta de crédito» cuando pagaba con
+ * crédito — y su línea final dice que un especialista
+ * confirmará el precio final (el precio lo da Jesus), igual
+ * que en resumenCliente.
  */
 function textoCierreTrasOrden(datos, nombre, idioma = 'es') {
   const n = nombre && nombre !== '' ? ` ${nombre}` : '';
@@ -4081,7 +4071,6 @@ function textoCierreTrasOrden(datos, nombre, idioma = 'es') {
       `All set${n}! ✅ Your order is registered with payment by *${pagoDisplay(datos.pago, 'en')}*.` +
       (datos.numeroOrden ? `\nYour order number is *${datos.numeroOrden}*.` : '') +
       (notaMetodoPago(datos.pago, 'en') ? `\n${notaMetodoPago(datos.pago, 'en')}` : '') +
-      (bloqueTotalCredito(datos, 'en') ? `\n${bloqueTotalCredito(datos, 'en')}` : '') +
       `\nA specialist will confirm the final price with you right here. 🙏`
     );
   }
@@ -4089,7 +4078,6 @@ function textoCierreTrasOrden(datos, nombre, idioma = 'es') {
     `¡Listo${n}! ✅ Ya quedó registrada su orden con pago en *${datos.pago}*.` +
     (datos.numeroOrden ? `\nSu número de orden es el *${datos.numeroOrden}*.` : '') +
     (notaMetodoPago(datos.pago, 'es') ? `\n${notaMetodoPago(datos.pago, 'es')}` : '') +
-    (bloqueTotalCredito(datos, 'es') ? `\n${bloqueTotalCredito(datos, 'es')}` : '') +
     `\nUn especialista le confirmará el precio final por aquí mismo. 🙏`
   );
 }
@@ -5224,15 +5212,16 @@ function manejarFlujo(conversacion, textoCliente, esNuevo, intentDetectado) {
     try {
       db.registrarOrden(entradaRegistroOrden(conversacion, datos, confirmacionArmada));
     } catch {}
-    // REGLA DEL DUEÑO (2026-12-04): TODA orden que se completa
-    // pasa al especialista, SIN excepción — también si el
-    // precio ya se cotizó en el flujo, y con más razón si no
-    // se dio precio: el precio no queda firme hasta que Jesus
-    // lo autorice. La marca se pone AQUÍ, en el punto único
-    // de completado, para que no dependa de que el envío del
-    // cierre salga bien (el webhook la repite en su paso 3b,
-    // sin efecto adicional). Al completarse los documentos
-    // de tarjeta, la marca ya la pone manejarDocsTarjeta.
+    // REGLA DEL DUEÑO (2026-12-04, con su corrección final
+    // «Sin precio»): TODA orden que se completa pasa al
+    // especialista, SIN excepción — el bot nunca dio el precio
+    // (no cotiza ni muestra montos en ningún paso) y el precio
+    // lo da Jesus personalmente. La marca se pone AQUÍ, en el
+    // punto único de completado, para que no dependa de que el
+    // envío del cierre salga bien (el webhook la repite en su
+    // paso 3b, sin efecto adicional). Al completarse los
+    // documentos de tarjeta, la marca ya la pone
+    // manejarDocsTarjeta.
     db.setNeedsHuman(conversacion.id, true);
     conversacion.needsHuman = true;
     // Ronda 11: si la orden ya se le mostró al cliente al
@@ -5289,9 +5278,11 @@ function manejarFlujo(conversacion, textoCliente, esNuevo, intentDetectado) {
       // mix (ver decisionInicioMix). Sin el par, sale al cerrar
       // como siempre.
       formaTarjeta: datos.pago === 'Tarjeta de crédito' && !mixesCierre,
-      // Monto pre-llenado de la forma (null si no hay un único
-      // total calculable): el webhook lo pasa a formaTarjeta.
-      montoForma: datos.pago === 'Tarjeta de crédito' ? montoFormaTarjeta(datos) : null,
+      // SIN MONTO pre-llenado en la forma (regla del dueño
+      // 2026-12-04, «Sin precio»): el webhook la envía sin
+      // monto del bot — el precio lo da el especialista, no el
+      // bot (antes salía el total con el recargo de crédito).
+      montoForma: null,
       idiomaForma: idioma,
     };
   }
@@ -5329,15 +5320,16 @@ function manejarFlujo(conversacion, textoCliente, esNuevo, intentDetectado) {
   // ---- LA ORDEN PRIMERO, EL PAGO DESPUÉS (ronda 11, palabra
   // del dueño 2026-10-31 19:22: «Primero tiene que colocar la
   // order así y luego pregunta cómo pagará. Y le das las
-  // opciones. Y los precios tú ya los tienes de los mixes»):
-  // en cuanto la orden queda completa y SOLO falta el pago,
-  // el bot coloca primero la orden completa — con los precios
-  // de los mixes de su tabla (las 2 cotizaciones con su total
-  // cada una, taxes incluidos) — y DESPUÉS pregunta cómo va a
-  // pagar, con las opciones. Se muestra una vez (o de nuevo si
-  // el cliente corrige un dato, porque los totales cambian);
-  // al responder el método, el cierre es corto (ver
-  // textoCierreTrasOrden) y la orden armada sale completa.
+  // opciones»): en cuanto la orden queda completa y SOLO falta
+  // el pago, el bot coloca primero la orden completa — SIN
+  // precios desde la corrección del dueño del 2026-12-04
+  // («Sin precio»: el resumen al cliente ya no trae los
+  // totales de la tabla; esos quedan solo en la orden armada
+  // interna) — y DESPUÉS pregunta cómo va a pagar, con las
+  // opciones. Se muestra una vez (o de nuevo si el cliente
+  // corrige un dato); al responder el método, el cierre es
+  // corto (ver textoCierreTrasOrden) y la orden armada sale
+  // completa.
   if (paso === 'pago' && !preguntaAclararPago && (!flow.ordenMostrada || corregidos.length > 0)) {
     flow.ordenMostrada = true;
     db.setConversationFlow(conversacion.id, flow);
@@ -5362,29 +5354,19 @@ function manejarFlujo(conversacion, textoCliente, esNuevo, intentDetectado) {
     };
   }
 
-  // PRECIO POR YARDA YA CONOCIDO (falla real 2026-11-03 21:19):
-  // si el cliente pregunta el precio POR YARDA en cualquier
-  // paso — o pregunta el precio ya en el paso del PAGO, con la
-  // orden completa — y la orden trae mix con dirección de
-  // Dallas, la respuesta es el precio concreto de SU mix, no la
-  // línea evasiva. La pregunta de precio GENÉRICA («Dame
-  // precio», falla real 2026-11-04 01:16 con trailer pump)
-  // también va concreta en cualquier paso si el mix y la
-  // dirección de Dallas YA estaban en los datos (venían de
-  // turnos anteriores); el turno que trae el volcado de datos
-  // (el mix o la dirección se capturan o se corrigen en ESTE
-  // mensaje) conserva la línea genérica aprobada. Si el precio
-  // no es publicable (fuera de Dallas, Pompa mix 50-50 sin psi
-  // base…), queda la línea genérica de siempre.
-  const datosVenianDeAntes =
-    !nuevos.includes('mix') && !nuevos.includes('direccion') &&
-    !corregidos.includes('mix') && !corregidos.includes('direccion');
-  const precioYarda =
-    esPreguntaPrecioPorYarda(textoCliente) ||
-    (paso === 'pago' && esPreguntaPrecio(textoCliente)) ||
-    (esPreguntaPrecio(textoCliente) && datosVenianDeAntes)
-      ? lineaPrecioPorYarda(flow.datos, idioma)
-      : null;
+  // SIN PRECIO PUBLICABLE (regla del dueño 2026-12-04, «Sin
+  // precio / El precio lo doy yo»): ya NO existe ningún caso en
+  // que el bot responda un precio concreto — ni por yarda, ni
+  // en el paso del pago, ni con mix y dirección de Dallas ya
+  // capturados (eso era la regla anterior, de las fallas reales
+  // del 2026-11-03 y 2026-11-04). lineaPrecioPorYarda devuelve
+  // siempre null: la pregunta de precio se responde con la
+  // línea del especialista y ESCALA el caso (ver el bloque de
+  // la pregunta de precio más abajo). La variable se conserva
+  // porque la lógica de partes la usa para no anteponer el
+  // prefijo de continuación cuando «hubo respuesta de precio»:
+  // con la regla nueva ese caso ya no se distingue.
+  const precioYarda = null;
 
   const partes = [];
   if (esNuevo) {
@@ -5430,13 +5412,24 @@ function manejarFlujo(conversacion, textoCliente, esNuevo, intentDetectado) {
   if (noSabe && !detectados.medidas && !lineaFalta) {
     partes.push(lineaNoSabeYardas(idioma));
   }
-  // Pregunta de precio a mitad del flujo (o al abrirlo): si el
-  // precio por yarda de la orden ya se conoce (mix + Dallas),
-  // va el número concreto de SU mix; si no, la respuesta corta
-  // SIN números de siempre. El flujo continúa donde iba (la
-  // pregunta del paso se retoma una sola vez, al final).
+  // Pregunta de precio a mitad del flujo (o al abrirlo)
+  // — REGLA DEL DUEÑO 2026-12-04 («Sin precio / El precio lo
+  // doy yo»): el bot NO cotiza la tabla; responde la línea
+  // breve de que un especialista le dará el precio y ESCALA
+  // el caso (needsHuman) para que Jesus lo dé personalmente.
+  // El flujo NO se cierra ni se pierde: continúa donde iba
+  // (la pregunta del paso se retoma una sola vez, al final) y
+  // la orden puede completarse igual — al completarse queda
+  // con el especialista por el punto único de completado, y
+  // si el especialista ya intervino y dio el precio en la
+  // conversación, la culminación sigue su curso normal (la
+  // marca no bloquea el flujo: la guarda de despertar de
+  // decidirRespuesta la procesa como siempre).
   if (esPreguntaPrecio(textoCliente)) {
-    partes.push(precioYarda || (idioma === 'en' ? LINEA_PRECIO_EN : LINEA_PRECIO));
+    db.setNeedsHuman(conversacion.id, true);
+    conversacion.needsHuman = true;
+    conversacion.needsHumanAt = new Date().toISOString();
+    partes.push(idioma === 'en' ? LINEA_PRECIO_EN : LINEA_PRECIO);
   }
   if (pagoAdelantado && !avisoEfectivo) {
     // Pregunta por el MOMENTO del pago («¿pago el día del
@@ -5956,12 +5949,11 @@ function decisionCambioPago(orden, nuevoPago, idioma, conversacion) {
   // autorización igual que cuando se elige en el flujo.
   if (nuevoPago === 'Tarjeta de crédito') {
     decision.formaTarjeta = true;
-    // Monto pre-llenado de la forma: sale de la línea «Total
-    // con tarjeta de crédito» de la orden armada ya recalculada
-    // (solo la variante de UN total; con cotizaciones en par
-    // no hay un solo monto y la forma va sin pre-llenar).
-    const mMonto = /Total con tarjeta de crédito \(\+\d+(?:\.\d+)?%\): \$([\d,]+\.\d{2})/.exec(nuevaArmada || '');
-    if (mMonto) decision.montoForma = parseFloat(mMonto[1].replace(/,/g, ''));
+    // SIN MONTO pre-llenado en la forma (regla del dueño
+    // 2026-12-04, «Sin precio / El precio lo doy yo»): antes el
+    // monto salía de la línea «Total con tarjeta de crédito»
+    // de la orden armada; ahora la forma va sin monto del bot
+    // — el precio lo da el especialista.
   }
   return decision;
 }
@@ -6142,21 +6134,18 @@ function decisionDejarCotizaciones(orden, idioma) {
   };
 }
 
-/** Confirmación al cliente de que su orden empieza con el mix elegido (ronda 25). */
+/** Confirmación al cliente de que su orden empieza con el mix elegido (ronda 25).
+ * SIN PRECIOS (regla del dueño 2026-12-04): el texto ya NO
+ * anexa «El total queda en $X» ni el total con tarjeta — los
+ * totales de aplicarInicioMixEnConfirmacion quedan SOLO como
+ * dato interno de la orden armada (panel). */
 function decisionInicioMix(orden, mixElegido, idioma, conversacion) {
   const en = idioma === 'en';
   const numero = numeroOrdenDeArmada(orden.text);
   const { nuevaArmada, total, totalCredito } = aplicarInicioMixEnConfirmacion(orden.text, mixElegido);
-  let texto = en
+  const texto = en
     ? `Perfect, we'll start with the *${mixElegido}* mix. Your order${numero !== null ? ` *#${numero}*` : ''} now has that mix.`
     : `Perfecto, empezamos con el mix de *${mixElegido}*. Su orden${numero !== null ? ` *#${numero}*` : ''} queda con ese mix.`;
-  if (totalCredito) {
-    texto += en
-      ? ` Total with credit card: *$${totalCredito}*.`
-      : ` Total con tarjeta de crédito: *$${totalCredito}*.`;
-  } else if (total) {
-    texto += en ? ` The total is *$${total}*.` : ` El total queda en *$${total}*.`;
-  }
   const decision = {
     responder: true,
     texto,
@@ -6170,13 +6159,16 @@ function decisionInicioMix(orden, mixElegido, idioma, conversacion) {
   // RONDA 26 — FORMA DE CRÉDITO TRAS LA ELECCIÓN: si la orden
   // paga con tarjeta de crédito y la forma de autorización AÚN
   // NO SALIÓ (al cerrar con el par la forma espera la elección
-  // del mix, ver el cierre en manejarFlujo), sale AHORA,
-  // pre-llenada con el total de crédito del mix elegido — el
+  // del mix, ver el cierre en manejarFlujo), sale AHORA — el
   // mismo mecanismo que usa el cambio post-cierre a crédito
-  // (decisionCambioPago). La señal de que ya salió es la
-  // espera de documentos (conversacion.docsTarjeta): si ya
-  // existe — órdenes cerradas ANTES de la ronda 26, cuya forma
-  // salió al cerrar sin llenar — NO se reenvía otra.
+  // (decisionCambioPago). SIN MONTO PRE-LLENADO (regla del
+  // dueño 2026-12-04, «Sin precio»): antes salía pre-llenada
+  // con el total de crédito del mix elegido; ahora la forma va
+  // sin monto del bot — el precio lo da el especialista. La
+  // señal de que ya salió es la espera de documentos
+  // (conversacion.docsTarjeta): si ya existe — órdenes
+  // cerradas ANTES de la ronda 26, cuya forma salió al cerrar
+  // sin llenar — NO se reenvía otra.
   const mPagoArmada = /^Pago: (.+)$/m.exec(orden.text || '');
   if (
     mPagoArmada &&
@@ -6185,7 +6177,6 @@ function decisionInicioMix(orden, mixElegido, idioma, conversacion) {
     !(conversacion && conversacion.docsTarjeta)
   ) {
     decision.formaTarjeta = true;
-    decision.montoForma = parseFloat(String(totalCredito).replace(/,/g, ''));
     decision.idiomaForma = idioma;
   }
   return decision;

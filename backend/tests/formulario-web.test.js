@@ -122,8 +122,8 @@ Fecha de entrega: 2026-11-09`;
   check('formulario+hora: sigue a la compañía',
     (r3.d.texto || '').includes('nombre de su compañía'), r3.d.texto);
   let r4 = turno(conv, 'No tengo'); conv = r4.conv;
-  check('formulario+compañía: la orden se arma con el total $1,840.25',
-    (r4.d.texto || '').includes('Total: $1,840.25'), r4.d.texto);
+  check('formulario+compañía: la orden se muestra SIN precio al cliente (el total $1,840.25 va solo en la armada interna)',
+    !(r4.d.texto || '').includes('$'), r4.d.texto);
   let r5 = turno(conv, 'Zelle'); conv = r5.conv;
   check('formulario+pago: cierra con número de orden y resumen interno armado',
     !!r5.d.confirmacionArmada && (r5.d.confirmacionArmada || '').includes('Total: $1,840.25'),
@@ -244,8 +244,8 @@ Fecha de entrega: 2026-11-25`;
     r2.d.texto);
   let r3 = turno(conv, '7 am'); conv = r3.conv;
   let r4 = turno(conv, 'No tengo'); conv = r4.conv;
-  check('formulario+PSI: la orden cierra con el total del 4000 ($1,840.25)',
-    (r4.d.texto || '').includes('Total: $1,840.25'), r4.d.texto);
+  check('formulario+PSI: la orden se muestra SIN precio al cliente (el total del 4000 va solo en la armada interna)',
+    !(r4.d.texto || '').includes('$'), r4.d.texto);
   let r5 = turno(conv, 'Zelle'); conv = r5.conv;
   check('formulario+PSI: confirmación interna con el mix 4000 psi',
     !!r5.d.confirmacionArmada && (r5.d.confirmacionArmada || '').includes('4000 psi'),

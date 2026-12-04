@@ -22,8 +22,9 @@
 //   aquí.
 // - La IA recibe: el prompt ACTIVO del dueño + la base de
 //   conocimiento VERIFICADA de JMP (la misma fuente de verdad
-//   de autoReply.js: precios de mixes en Dallas, mixes que
-//   existen, impuestos, proceso de orden) + el mensaje del
+//   de autoReply.js: mixes que existen, impuestos, proceso de
+//   orden — SIN precios desde la regla «Sin precio» del
+//   2026-12-04) + el mensaje del
 //   cliente, y decide: una respuesta corta en el idioma del
 //   cliente, o «SIN_PROMPT» cuando el prompt no aplica.
 // - Si la IA no aplica, no responde o falla → null, y el
@@ -35,15 +36,16 @@
 //
 // Lo que esta capa NUNCA puede pisar (manda la regla fija):
 // - precios y datos verificados (además del prompt, la salida
-//   se valida: cualquier monto $ que no exista en los datos
-//   verificados descarta la respuesta entera);
+//   se valida: cualquier monto $ descarta la respuesta entera
+//   — regla del dueño 2026-12-04 «Sin precio / El precio lo
+//   doy yo»: la base ya no trae precios y la IA jamás cotiza);
 // - los flujos fijos de cotización/pedido y sus cierres;
 // - la escalación a humano de los intents que la tienen
 //   (esta capa solo sustituye el TEXTO de la decisión «otro»).
 // ============================================================
 const { cfg, NEGOCIO } = require('../config');
 const db = require('../db');
-const { PRECIOS_MIX, IMPUESTOS_PCT, RECARGO_CREDITO_PCT } = require('./autoReply');
+const { IMPUESTOS_PCT, RECARGO_CREDITO_PCT } = require('./autoReply');
 
 const MARCA_SIN_PROMPT = 'SIN_PROMPT';
 const CACHE_MS = 30000; // caché breve del prompt activo guardado
@@ -97,30 +99,29 @@ function debeConsultarIA(decision, tipoMensaje) {
 }
 
 // ---------------- Base de conocimiento verificada ----------------
-// Se arma desde autoReply.js (PRECIOS_MIX y constantes: la misma
-// fuente de verdad de las respuestas y cotizaciones del bot).
-// Si un dato no está aquí, la IA no puede afirmarlo: por eso el
-// prompt le prohíbe salir de esta base.
+// Se arma desde las constantes de autoReply.js (la misma fuente
+// de verdad de las respuestas del bot) — SIN la tabla de
+// precios desde la regla «Sin precio» del 2026-12-04: la IA no
+// puede afirmar ningún precio porque el precio lo da el
+// especialista. Si un dato no está aquí, la IA no puede
+// afirmarlo: por eso el prompt le prohíbe salir de esta base.
 
 function baseConocimientoTexto() {
-  const precios = Object.entries(PRECIOS_MIX)
-    .map(([mix, precio]) => `${mix} $${precio} por yarda`)
-    .join('; ');
   return [
     `Empresa: ${NEGOCIO.nombre} — venta y despacho de concreto por yarda cúbica. Zona: ${NEGOCIO.zona}. WhatsApp: ${NEGOCIO.whatsapp}. Correo: ${NEGOCIO.email}. Horario: ${NEGOCIO.horarioTexto}.`,
     `Mixes que existen (los ÚNICOS): 3000, 3500, 3600, 4000, 4500 y 5000 psi, más la Pompa mix 50-50 (mix para pompas de arrastre). Cualquier otro PSI NO existe; algo especial requiere solicitar un mix design o submittal. Los nombres de diseño de una planta no se utilizan.`,
-    `Precios por yarda SOLO para trabajos en Dallas: ${precios}. Todo total incluye los taxes de Texas del ${IMPUESTOS_PCT}%. El precio depende de la DIRECCIÓN del trabajo y del mix, nunca de la planta. Fuera de Dallas no hay total automático: lo confirma el equipo. La Pompa mix 50-50 no tiene total automático: lo confirma el equipo.`,
-    `Pompa: JMP NO vende ni ofrece servicio de pompa ni de bombeo (aclaración del dueño, 2026-11-04): la pompa la pone el cliente con su proveedor. En la orden solo se pregunta qué pompa va a usar el cliente para saber el MIX: con pompa de arrastre (trailer pump) el mix es el «Trailer pump mix 50-50» (el psi base + $5 por yarda) y con boom pump el mix es el psi tal cual; la orden cierra con su total como cualquier otra. Si el cliente pide que JMP le consiga una pompa, el bot NO lo promete ni lo cotiza: ese caso lo atiende el equipo.`,
-    `Proceso de orden: para cotizar o pedir, el bot pide la cantidad de yardas, el mix, si lleva aire, si ocupa pompa, la dirección del trabajo, la fecha y la hora de entrega, el nombre y la compañía; con esos datos coloca primero la orden completa con los precios (en Dallas) y DESPUÉS pregunta el método de pago.`,
+    `Precios: el bot NUNCA da precios ni montos al cliente — ni por yarda ni totales (regla del dueño, 2026-12-04: «Sin precio / El precio lo doy yo»). El precio lo da personalmente un especialista de JMP; si el cliente pregunta el precio, se le dice que un especialista se lo confirmará por aquí mismo. Los taxes de Texas son del ${IMPUESTOS_PCT}%, pero ningún total se calcula ni se muestra al cliente.`,
+    `Pompa: JMP NO vende ni ofrece servicio de pompa ni de bombeo (aclaración del dueño, 2026-11-04): la pompa la pone el cliente con su proveedor. En la orden solo se pregunta qué pompa va a usar el cliente para saber el MIX: con pompa de arrastre (trailer pump) el mix es el «Trailer pump mix 50-50» y con boom pump el mix es el psi tal cual. Si el cliente pide que JMP le consiga una pompa, el bot NO lo promete ni lo cotiza: ese caso lo atiende el equipo.`,
+    `Proceso de orden: para cotizar o pedir, el bot pide la cantidad de yardas, el mix, si lleva aire, si ocupa pompa, la dirección del trabajo, la fecha y la hora de entrega, el nombre y la compañía; con esos datos coloca primero la orden completa (SIN precios: el precio lo confirma un especialista) y DESPUÉS pregunta el método de pago.`,
     `Métodos de pago: efectivo, Zelle, tarjeta de débito, tarjeta de crédito y cheque. La tarjeta de crédito suma un cargo por procesamiento del ${RECARGO_CREDITO_PCT}% al total. Solo el pago por Zelle se envía antes de cargar el concreto, a ${NEGOCIO.email}; el efectivo, la tarjeta de débito y el cheque NO se pagan por adelantado.`,
     `Los domingos por lo general no se trabaja: un pedido para domingo no se rechaza, se pasa al equipo como posible caso especial.`,
   ].join('\n');
 }
 
-/** Montos $ permitidos en una respuesta de la IA (los verificados). */
-function montosVerificados() {
-  return new Set(Object.values(PRECIOS_MIX).filter((v) => typeof v === 'number'));
-}
+/** Montos $ permitidos en una respuesta de la IA: NINGUNO
+ * (regla del dueño 2026-12-04, «Sin precio»): el precio lo da
+ * el especialista, así que cualquier monto en la salida de la
+ * IA la descarta entera (ver validarRespuestaIA). */
 
 // ---------------- Prompt ----------------
 
@@ -140,7 +141,7 @@ function construirMensajes({ prompt, textoCliente, idioma }) {
     'REGLAS QUE NUNCA PUEDES ROMPER:',
     `- Si el prompt del dueño NO aplica claramente a este mensaje, responde EXACTAMENTE esto y nada más: ${MARCA_SIN_PROMPT}`,
     '- No respondas preguntas generales que el prompt no cubra: para eso también va SIN_PROMPT.',
-    '- Nunca des precios, montos ni datos que no estén en los DATOS VERIFICADOS. Nunca inventes montos. Los totales de una orden dependen de las yardas y la dirección: no calcules totales tú.',
+    '- Nunca des precios ni montos: el precio lo da personalmente un especialista de JMP (regla del dueño: «Sin precio»). Si el cliente pregunta el precio, dile solo que un especialista se lo confirmará por aquí mismo. Nunca inventes montos ni calcules totales.',
     '- No tomes pedidos ni pidas los datos de la orden (yardas, mix, dirección, fecha, nombre): eso lo hacen los flujos fijos del bot.',
     '- Respuesta CORTA (máximo unas 60 palabras), clara y profesional, trato de usted, en el idioma del cliente, con máximo UNA pregunta.',
     '- Sin saludos largos ni menús: responde solo lo que el prompt manda para este mensaje.',
@@ -164,13 +165,11 @@ function validarRespuestaIA(cruda) {
   if (!texto) return null;
   if (texto.toUpperCase().includes(MARCA_SIN_PROMPT)) return null;
   if (texto.length > MAX_TEXTO_IA) return null;
-  // Cualquier monto $ mencionado debe existir en los datos verificados.
-  const permitidos = montosVerificados();
+  // NINGÚN monto $ puede salir al cliente (regla «Sin precio»
+  // del dueño, 2026-12-04): cualquier monto en la salida la
+  // descarta entera — antes se permitían los de la tabla.
   const montos = texto.match(/\$\s?\d+(?:[.,]\d{1,2})?/g) || [];
-  for (const m of montos) {
-    const valor = parseFloat(m.replace(/[$\s]/g, '').replace(',', '.'));
-    if (!permitidos.has(valor)) return null;
-  }
+  if (montos.length) return null;
   return texto;
 }
 

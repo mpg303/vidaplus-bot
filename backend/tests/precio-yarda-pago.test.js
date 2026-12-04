@@ -1,44 +1,28 @@
 // ============================================================
-// Precio POR YARDA preguntado a mitad del flujo / en el paso
-// del PAGO (falla real 2026-11-03 21:19, captura de Jesus):
-// con la orden ya cerrada (7 yds, mix 3000 psi, dirección
-// «3069 forest ln Dallas tx», total $1,212.40 mostrado) Jesus
-// preguntó «Cuánto sale por la yarda ?» y el bot evadió con la
-// línea genérica «El precio depende de la dirección del trabajo
-// y del mix. Con los datos de su orden se lo confirmamos
-// enseguida.» + prefijo «Continuamos con su pedido» y repitió
-// la pregunta de pago. REGLA: si la orden ya trae mix y
-// dirección de Dallas, el precio por yarda SE CONOCE (tabla
-// verificada del dueño) y se responde concreto ($160 el 3000
-// psi, más taxes del 8.25%); después se retoma UNA sola vez la
-// pregunta del paso, sin prefijo de continuación y sin el
-// «se lo confirmamos enseguida». Sin mix o sin Dallas (o con
-// Pompa mix 50-50 / servicio de pompa, sin precio automático),
-// sigue la línea genérica: jamás un número inventado.
+// Preguntas de PRECIO en el flujo y en el paso del PAGO.
 //
-// RONDA «DAME PRECIO» CON POMPA (falla real 2026-11-04 01:16):
-// con la orden ya registrada con TRAILER PUMP (mix 5000 psi
-// convertido a «Trailer pump mix 50-50» por la regla de sync
-// 49), Jesus escribió «Dame precio» en el paso del pago y el
-// bot evadió OTRA VEZ con la línea genérica. Causa raíz: (1)
-// precioYardaDeLaOrden anulaba la cifra ante CUALQUIER pompa
-// — confundía la pompa con un supuesto servicio sin precio
-// con el precio del CONCRETO por yarda, que sí se conoce;
-// (2) la conversión a «Trailer pump mix 50-50»
-// descartaba el psi base. Arreglo: la conversión guarda el
-// psi base en datos.mixBase (y lo actualiza si el cliente
-// corrige el psi); el precio por yarda con trailer es
-// base + $5 (el pompa mix) CON su desglose; con boom es el
-// psi tal cual. ACLARACIÓN DEL DUEÑO (2026-11-04, «cuando yo
-// vendo cemento no busco pump, solo pregunto para saber el
-// mix que se va a usar»): la pompa NO es un servicio de JMP
-// — la línea de precio ya NO aclara ningún «costo del
-// servicio» y la orden con pompa cierra CON total, como
-// cualquier otra. La pregunta genérica de precio («Dame
-// precio») va concreta en cualquier paso si mix + Dallas ya
-// venían de turnos anteriores; el turno que trae el volcado
-// de datos conserva la línea genérica aprobada. «Pompa mix
-// 50-50» pedida como mix (sin psi base) sigue sin cifra.
+// HISTORIA: esta batería nació con la falla real 2026-11-03
+// 21:19 («Cuánto sale por la yarda?» evadido) y la ronda
+// «Dame precio» con pompa del 2026-11-04, cuando la regla del
+// dueño era COTIZAR la tabla: precio por yarda concreto en
+// Dallas, totales en el resumen y en el cierre, desglose del
+// pompa mix (base + $5), etc.
+//
+// REGLA ACTUAL (corrección FINAL del dueño, 2026-12-04 11:24:
+// «Sin precio» / «El precio lo doy yo») — SUSTITUYE todo lo
+// anterior: el bot NO cotiza ni muestra NINGÚN precio ni total
+// al cliente, en ningún paso y con ningún dato capturado. Ante
+// CUALQUIER pregunta de precio responde la línea breve de que
+// un especialista le confirmará el precio, ESCALA el caso
+// (needsHuman) y el flujo continúa donde iba (la pregunta del
+// paso se retoma una sola vez); la orden se completa igual y
+// queda con el especialista. Los totales de la tabla quedan
+// SOLO en la confirmación armada interna y en el registro de
+// órdenes (eso se sigue verificando aquí: la orden con pompa
+// cierra con su total EN LA ARMADA, no en el chat). Los
+// detectores y la captura (mixBase del trailer, corrección de
+// psi…) no cambian. La batería gemela de la regla, con la
+// culminación tras el especialista, es sin-precios.test.js.
 // Correr: node tests/precio-yarda-pago.test.js
 // ============================================================
 const fs = require('fs');
@@ -86,21 +70,19 @@ function hastaPagoDallas(waId) {
 
 {
   const { conv, ultimo } = hastaPagoDallas('40000000001');
-  check('Guion captura: la orden se mostró con su total ($1,212.40 = 7 × $160 + 8.25%)',
-    ultimo.includes('$1,212.40') && ultimo.includes('¿Cómo va a pagar'), ultimo);
+  check('Guion captura: la orden se mostró SIN total ni ningún $ (sin precios al cliente)',
+    !ultimo.includes('$') && ultimo.includes('¿Cómo va a pagar'), ultimo);
   check('Guion captura: el flujo quedó en el paso del pago (ordenMostrada)',
     !!conv.flow && conv.flow.ordenMostrada === true && !conv.flow.datos.pago,
     JSON.stringify(conv.flow && conv.flow.datos));
   const r = turno(conv, 'Cuánto sale por la yarda ?');
   const texto = r.d.texto || '';
-  check('Precio en pago: responde el precio CONCRETO por yarda de SU mix ($160.00, 3000 psi)',
-    texto.includes('$160.00') && texto.includes('3000 psi'), texto);
-  check('Precio en pago: aclara los taxes del 8.25%',
-    texto.includes('8.25%'), texto);
-  check('Precio en pago: NUNCA la línea evasiva «se lo confirmamos enseguida»',
-    !texto.includes('se lo confirmamos enseguida') && !texto.includes('El precio depende'), texto);
-  check('Precio en pago: SIN prefijo «Continuamos con su pedido» ni sus variantes',
-    sinPrefijo(texto), texto);
+  check('Precio en pago: responde la línea del especialista, SIN ningún $ ni cifra de la tabla',
+    texto.includes('Un especialista le confirmará el precio') && !/\$/.test(texto), texto);
+  check('Precio en pago: el caso quedó escalado al especialista (needsHuman)',
+    r.conv.needsHuman === true, JSON.stringify(r.conv.needsHuman));
+  check('Precio en pago: ni la línea evasiva vieja ni el precio de la tabla',
+    !texto.includes('El precio depende') && !texto.includes('se lo confirmamos enseguida') && !texto.includes('160'), texto);
   check('Precio en pago: retoma la pregunta de pago UNA sola vez',
     veces(texto, '¿Cómo va a pagar') === 1, texto);
   check('Precio en pago: el flujo sigue en el pago (no se cerró ni se perdió)',
@@ -115,19 +97,21 @@ function hastaPagoDallas(waId) {
   for (const [i, pregunta] of ['cuánto sale la yarda', '¿Cuánto cuesta por yarda?', '¿cuánto vale la yarda?'].entries()) {
     const { conv } = hastaPagoDallas(`4000000001${i}`);
     const r = turno(conv, pregunta);
-    check(`Variante ES «${pregunta}»: precio concreto $160.00 sin evasiva`,
-      (r.d.texto || '').includes('$160.00') && !(r.d.texto || '').includes('se lo confirmamos enseguida'),
+    check(`Variante ES «${pregunta}»: línea del especialista, SIN $ y caso escalado`,
+      (r.d.texto || '').includes('Un especialista le confirmará el precio') && !/\$/.test(r.d.texto || '') &&
+        r.conv.needsHuman === true,
       r.d.texto);
   }
 }
 {
-  // Pregunta genérica de precio YA en el paso del pago: también
-  // se responde el precio por yarda de su mix (la orden está
-  // completa; evadir ahí es la falla reportada).
+  // Pregunta genérica de precio YA en el paso del pago: la
+  // misma línea del especialista (la orden está completa; el
+  // precio lo da Jesus, no el bot).
   const { conv } = hastaPagoDallas('40000000020');
   const r = turno(conv, '¿Cuánto sale?');
-  check('Precio genérico en pago: responde el precio por yarda de su mix',
-    (r.d.texto || '').includes('$160.00') && sinPrefijo(r.d.texto || ''), r.d.texto);
+  check('Precio genérico en pago: línea del especialista, SIN $ y caso escalado',
+    (r.d.texto || '').includes('Un especialista le confirmará el precio') && !/\$/.test(r.d.texto || '') &&
+      r.conv.needsHuman === true, r.d.texto);
 }
 {
   // EN: flujo completo en inglés, «What's the price per yard?»
@@ -139,14 +123,15 @@ function hastaPagoDallas(waId) {
   }
   r = turno(conv, "What's the price per yard?");
   const texto = r.d.texto || '';
-  check('EN per yard: concrete price $160.00 for his mix, in English',
-    texto.includes('$160.00') && /per yard/i.test(texto) && texto.includes('3000 psi'), texto);
-  check('EN per yard: payment question retaken once, no generic line',
-    veces(texto, 'How will you pay') === 1 && !texto.includes('confirm it right away'), texto);
+  check('EN per yard: specialist line in English, NO $ amount at all',
+    texto.includes('A specialist will confirm the price') && !/\$/.test(texto), texto);
+  check('EN per yard: payment question retaken once, case escalated',
+    veces(texto, 'How will you pay') === 1 && r.conv.needsHuman === true, texto);
 }
 {
   // A mitad del flujo, YA con mix y dirección de Dallas (paso
-  // de la fecha): la pregunta por yarda también va concreta.
+  // de la fecha): la pregunta por yarda tampoco cotiza — línea
+  // del especialista y el flujo retoma el paso.
   let conv = nuevaConv('40000000022', 'Cliente Precio Mitad');
   let r;
   for (const paso of ['Hola, necesito concreto', '7 yds', '3000 psi', 'Aire', 'No', '3069 forest ln Dallas tx']) {
@@ -154,12 +139,12 @@ function hastaPagoDallas(waId) {
   }
   r = turno(conv, 'cuánto cuesta la yarda');
   const texto = r.d.texto || '';
-  check('Precio a mitad (con dirección): concreto $160.00 y retoma el paso (el día)',
-    texto.includes('$160.00') && texto.includes('¿Para qué día'), texto);
+  check('Precio a mitad (con dirección): línea del especialista, SIN $ y retoma el paso (el día)',
+    texto.includes('Un especialista le confirmará el precio') && !/\$/.test(texto) && texto.includes('¿Para qué día'), texto);
 }
 {
-  // A mitad del flujo SIN dirección todavía: no hay número que
-  // dar — línea genérica de siempre.
+  // A mitad del flujo SIN dirección todavía: la misma línea
+  // del especialista (ya no hay «línea genérica» distinta).
   let conv = nuevaConv('40000000023', 'Cliente Precio Sin Datos');
   let r;
   for (const paso of ['Hola, necesito concreto', '7 yds', '3000 psi']) {
@@ -167,11 +152,11 @@ function hastaPagoDallas(waId) {
   }
   r = turno(conv, 'Cuánto sale por la yarda ?');
   const texto = r.d.texto || '';
-  check('Precio sin dirección: línea genérica, SIN cifra inventada',
-    texto.includes('El precio depende de la dirección del trabajo y del mix') && !/\$\d/.test(texto), texto);
+  check('Precio sin dirección: línea del especialista, SIN cifra inventada',
+    texto.includes('Un especialista le confirmará el precio') && !/\$\d/.test(texto), texto);
 }
 {
-  // Fuera de Dallas NO hay precio publicable: línea genérica.
+  // Fuera de Dallas: la misma línea del especialista.
   let conv = nuevaConv('40000000024', 'Cliente Precio Fort Worth');
   let r;
   for (const paso of ['Hola, necesito concreto', '7 yds', '3000 psi', 'Aire', 'No',
@@ -180,12 +165,12 @@ function hastaPagoDallas(waId) {
   }
   r = turno(conv, 'Cuánto sale por la yarda ?');
   const texto = r.d.texto || '';
-  check('Precio fuera de Dallas: línea genérica, SIN $160 inventado',
-    texto.includes('El precio depende de la dirección del trabajo y del mix') && !texto.includes('$160'), texto);
+  check('Precio fuera de Dallas: línea del especialista, SIN $160 inventado',
+    texto.includes('Un especialista le confirmará el precio') && !texto.includes('$160'), texto);
 }
 {
-  // Pompa mix 50-50: sin precio automático (lo confirma el
-  // equipo, como su total) — no se inventa el +$5 ni otra cifra.
+  // Pompa mix 50-50: la misma línea del especialista — no se
+  // inventa el +$5 ni otra cifra.
   let conv = nuevaConv('40000000025', 'Cliente Precio Pompa Mix');
   let r;
   for (const paso of ['Hola, necesito concreto', '7 yds', 'pompa mix 50-50', 'Aire', 'No',
@@ -194,12 +179,12 @@ function hastaPagoDallas(waId) {
   }
   r = turno(conv, 'Cuánto sale por la yarda ?');
   const texto = r.d.texto || '';
-  check('Precio Pompa mix 50-50: línea genérica, SIN cifra inventada',
-    texto.includes('El precio depende de la dirección del trabajo y del mix') && !/\$1[5-9]\d/.test(texto), texto);
+  check('Precio Pompa mix 50-50: línea del especialista, SIN cifra inventada',
+    texto.includes('Un especialista le confirmará el precio') && !/\$1[5-9]\d/.test(texto), texto);
 }
 {
   // Cotizaciones en par (2 mixes) en Dallas, en el paso del
-  // pago: se responden AMBOS precios por yarda.
+  // pago: tampoco se cotiza ninguno de los dos mixes.
   let conv = nuevaConv('40000000026', 'Cliente Precio Par');
   let r;
   for (const paso of ['Hola, necesito concreto', '10 yardas', 'Ocupo precio de 3,000 psi y otro de 3,500 psi',
@@ -208,8 +193,9 @@ function hastaPagoDallas(waId) {
   }
   r = turno(conv, 'Cuánto sale por la yarda ?');
   const texto = r.d.texto || '';
-  check('Precio en par: AMBOS precios por yarda ($160.00 del 3000 y $165.00 del 3500)',
-    texto.includes('$160.00') && texto.includes('$165.00'), texto);
+  check('Precio en par: NINGÚN precio por yarda (ni $160.00 ni $165.00) — línea del especialista',
+    !texto.includes('$160.00') && !texto.includes('$165.00') &&
+      texto.includes('Un especialista le confirmará el precio'), texto);
   check('Precio en par: retoma la pregunta de pago una sola vez',
     veces(texto, '¿Cómo va a pagar') === 1, texto);
 }
@@ -241,8 +227,6 @@ function hastaPagoTrailer(waId, psi = 5000) {
   }
   return { conv, ultimo: r.d.texto || '' };
 }
-const LINEA_TRAILER_5000 =
-  '💰 El precio por yarda del *Trailer pump mix 50-50* en Dallas es de *$185.00* (el mix 5000 psi cuesta $180.00 y el pompa mix suma $5.00 por yarda), más los taxes del 8.25%.';
 const PREGUNTA_PAGO = '¿Cómo va a pagar: efectivo, tarjeta de débito, tarjeta de crédito, Zelle o cheque?';
 
 {
@@ -252,33 +236,33 @@ const PREGUNTA_PAGO = '¿Cómo va a pagar: efectivo, tarjeta de débito, tarjeta
     JSON.stringify(conv.flow.datos));
   const r = turno(conv, 'Dame precio');
   const texto = r.d.texto || '';
-  check('Trailer captura: «Dame precio» responde el TEXTO EXACTO ($185.00 con desglose + pregunta de pago)',
-    texto === `${LINEA_TRAILER_5000}\n${PREGUNTA_PAGO}`, texto);
-  check('Trailer captura: el flujo sigue intacto en el paso del pago',
-    !!r.conv.flow && !r.conv.flow.datos.pago && r.conv.flow.ordenMostrada === true,
+  check('Trailer captura: «Dame precio» responde la línea del especialista, SIN ningún $ (antes: $185 con desglose)',
+    texto.includes('Un especialista le confirmará el precio por aquí mismo.') && !/\$/.test(texto) &&
+      texto.includes(PREGUNTA_PAGO), texto);
+  check('Trailer captura: el caso quedó escalado y el flujo sigue intacto en el paso del pago',
+    r.conv.needsHuman === true && !!r.conv.flow && !r.conv.flow.datos.pago && r.conv.flow.ordenMostrada === true,
     JSON.stringify(r.conv.flow && r.conv.flow.datos));
   const r2 = turno(r.conv, 'Efectivo');
-  check('Trailer captura: tras «Efectivo» la orden cierra con número y CON total (la pompa solo define el mix: (180+5)×7×1.0825 = $1,401.84)',
-    (r2.d.texto || '').includes('número de orden') && !r2.conv.flow &&
+  check('Trailer captura: tras «Efectivo» la orden cierra con número y CON total SOLO en la armada interna ((180+5)×7×1.0825 = $1,401.84)',
+    (r2.d.texto || '').includes('número de orden') && !r2.conv.flow && !/\$/.test(r2.d.texto || '') &&
     (r2.d.confirmacionArmada || '').includes('Total: $1,401.84'), r2.d.confirmacionArmada);
 }
 {
-  // Trailer con cada psi restante: precio = base + $5, con su
-  // desglose (la pregunta aquí es «por la yarda»).
-  for (const [psi, base] of [[3000, 160], [3500, 165], [3600, 170], [4000, 170], [4500, 175]]) {
+  // Trailer con cada psi restante: la captura (mixBase) no
+  // cambia y la pregunta «por la yarda» NUNCA cotiza (antes:
+  // base + $5 con desglose por psi).
+  for (const psi of [3000, 3500, 3600, 4000, 4500]) {
     const { conv } = hastaPagoTrailer(`4000000004${psi / 100}`, psi);
     const r = turno(conv, 'Cuánto sale por la yarda ?');
     const texto = r.d.texto || '';
-    check(`Trailer ${psi} psi: precio $${base + 5}.00 (base $${base}.00 + $5 del pompa mix) con desglose y SIN nota de servicio`,
-      texto.includes(`*$${base + 5}.00*`) && texto.includes(`el mix ${psi} psi cuesta $${base}.00`) &&
-      !texto.includes('servicio de pompa') && !texto.includes('especialista'), texto);
+    check(`Trailer ${psi} psi: «Cuánto sale por la yarda» sin cotización (línea del especialista, SIN $)`,
+      texto.includes('Un especialista le confirmará el precio') && !/\$/.test(texto), texto);
   }
 }
 {
-  // BOOM pump (4000 psi): el precio por yarda es el del psi
-  // TAL CUAL ($170.00, sin el +$5 del pompa mix), SIN nota de
-  // servicio (la pompa no es un servicio de JMP); la orden
-  // cierra CON total.
+  // BOOM pump (4000 psi): tampoco se cotiza (antes: el psi tal
+  // cual, $170.00); la orden cierra CON total solo en la
+  // armada interna.
   let conv = nuevaConv('40000000050', 'Cliente Precio Boom');
   let r;
   for (const paso of ['Hola, necesito concreto', '7 yds', '4000 psi', 'No aire', 'Sí', 'Boom',
@@ -287,11 +271,10 @@ const PREGUNTA_PAGO = '¿Cómo va a pagar: efectivo, tarjeta de débito, tarjeta
   }
   r = turno(conv, 'Dame precio');
   const texto = r.d.texto || '';
-  check('Boom: «Dame precio» da el psi tal cual ($170.00 del 4000 psi) y SIN nota de servicio',
-    texto.includes('del mix *4000 psi*') && texto.includes('$170.00') && !texto.includes('$175.00') &&
-    !texto.includes('servicio de pompa') && !texto.includes('especialista'), texto);
+  check('Boom: «Dame precio» sin cotización (línea del especialista, SIN $170.00)',
+    texto.includes('Un especialista le confirmará el precio') && !texto.includes('$170.00') && !/\$/.test(texto), texto);
   const r2 = turno(r.conv, 'Efectivo');
-  check('Boom: la orden cierra con número y CON total tras el pago (170×7×1.0825 = $1,288.18)',
+  check('Boom: la orden cierra con número y CON total tras el pago SOLO en la armada (170×7×1.0825 = $1,288.18)',
     !r2.conv.flow && (r2.d.confirmacionArmada || '').includes('Total: $1,288.18'), r2.d.confirmacionArmada);
 }
 {
@@ -305,11 +288,11 @@ const PREGUNTA_PAGO = '¿Cómo va a pagar: efectivo, tarjeta de débito, tarjeta
   }
   r = turno(conv, 'Dame precio');
   const texto = r.d.texto || '';
-  check('Trailer sin psi base («Pompa mix 50-50» como mix): línea genérica, SIN cifra inventada',
-    texto.includes('El precio depende de la dirección del trabajo y del mix') && !/\$\d/.test(texto), texto);
+  check('Trailer sin psi base («Pompa mix 50-50» como mix): línea del especialista, SIN cifra inventada',
+    texto.includes('Un especialista le confirmará el precio') && !/\$\d/.test(texto), texto);
 }
 {
-  // Trailer FUERA de Dallas: no hay precio publicable.
+  // Trailer FUERA de Dallas: la misma línea del especialista.
   let conv = nuevaConv('40000000052', 'Cliente Trailer Fort Worth');
   let r;
   for (const paso of ['Hola, necesito concreto', '7 yds', '5000 psi', 'No aire', 'Sí', 'Tráiler',
@@ -318,12 +301,12 @@ const PREGUNTA_PAGO = '¿Cómo va a pagar: efectivo, tarjeta de débito, tarjeta
   }
   r = turno(conv, 'Dame precio');
   const texto = r.d.texto || '';
-  check('Trailer fuera de Dallas: línea genérica, SIN $185 inventado',
-    texto.includes('El precio depende de la dirección del trabajo y del mix') && !texto.includes('$185'), texto);
+  check('Trailer fuera de Dallas: línea del especialista, SIN $185 inventado',
+    texto.includes('Un especialista le confirmará el precio') && !texto.includes('$185'), texto);
 }
 {
   // CORRECCIÓN del psi tras la conversión: mixBase se
-  // actualiza y el precio responde con la base nueva.
+  // actualiza igual; la pregunta de precio sigue sin cotizar.
   const { conv } = hastaPagoTrailer('40000000053');
   let r = turno(conv, 'Mejor 4000 psi');
   check('Corrección de psi: mixBase se actualiza a «4000 psi» (el mix sigue trailer)',
@@ -331,8 +314,8 @@ const PREGUNTA_PAGO = '¿Cómo va a pagar: efectivo, tarjeta de débito, tarjeta
     JSON.stringify(r.conv.flow.datos));
   r = turno(r.conv, 'Dame precio');
   const texto = r.d.texto || '';
-  check('Corrección de psi: el precio pasa a $175.00 (base 4000 psi $170.00 + $5)',
-    texto.includes('*$175.00*') && texto.includes('el mix 4000 psi cuesta $170.00'), texto);
+  check('Corrección de psi: «Dame precio» sigue sin cotizar (línea del especialista, SIN $)',
+    texto.includes('Un especialista le confirmará el precio') && !/\$/.test(texto), texto);
 }
 {
   // Pregunta GENÉRICA a mitad del flujo con mix + Dallas ya
@@ -345,21 +328,20 @@ const PREGUNTA_PAGO = '¿Cómo va a pagar: efectivo, tarjeta de débito, tarjeta
   }
   r = turno(conv, 'Dame precio');
   const texto = r.d.texto || '';
-  check('«Dame precio» a mitad (mix + Dallas ya dados): concreto $160.00 y retoma el paso (el día)',
-    texto.includes('$160.00') && texto.includes('¿Para qué día'), texto);
+  check('«Dame precio» a mitad (mix + Dallas ya dados): línea del especialista, SIN $ y retoma el paso (el día)',
+    texto.includes('Un especialista le confirmará el precio') && !/\$/.test(texto) && texto.includes('¿Para qué día'), texto);
 }
 {
   // El turno que TRAE el volcado de datos (mix + dirección +
-  // pregunta de precio en el mismo mensaje) conserva la
-  // línea genérica aprobada; la cifra llega al turno
-  // siguiente, cuando los datos ya venían de antes.
+  // pregunta de precio en el mismo mensaje): también línea
+  // del especialista, SIN cifra.
   let conv = nuevaConv('40000000055', 'Cliente Volcado Precio');
   let r = turno(conv, 'Hola, necesito concreto'); conv = r.conv;
   r = turno(conv, '7 yds'); conv = r.conv;
   r = turno(conv, '3000 psi con aire, no ocupo pompa, en 3069 forest ln Dallas tx, cuánto cuesta?');
   const texto = r.d.texto || '';
-  check('Volcado de datos + precio en el mismo turno: línea genérica aprobada, SIN cifra',
-    texto.includes('El precio depende de la dirección del trabajo y del mix') && !texto.includes('$160'), texto);
+  check('Volcado de datos + precio en el mismo turno: línea del especialista, SIN cifra',
+    texto.includes('Un especialista le confirmará el precio') && !texto.includes('$160'), texto);
 }
 {
   // EN con trailer: «give me the price» en el paso del pago.
@@ -371,33 +353,32 @@ const PREGUNTA_PAGO = '¿Cómo va a pagar: efectivo, tarjeta de débito, tarjeta
   }
   r = turno(conv, 'give me the price');
   const texto = r.d.texto || '';
-  const lineaEN =
-    '💰 The price per yard for the *Trailer pump mix 50-50* in Dallas is *$185.00* (the 5000 psi mix is $180.00 and the pump mix adds $5.00 per yard), plus 8.25% taxes.';
-  check('EN trailer: «give me the price» responde el TEXTO EXACTO en inglés ($185.00 con desglose)',
-    texto === `${lineaEN}\nHow will you pay: cash, debit card, credit card, Zelle or check?`, texto);
-  check('EN trailer: sin la línea genérica EN y la pregunta de pago se retoma UNA sola vez',
-    !texto.includes('Price depends on the job address') && veces(texto, 'How will you pay') === 1, texto);
+  check('EN trailer: «give me the price» responde la línea del especialista en inglés, SIN $',
+    texto.includes('A specialist will confirm the price with you right here.') && !/\$/.test(texto), texto);
+  check('EN trailer: la pregunta de pago se retoma UNA sola vez y el caso quedó escalado',
+    veces(texto, 'How will you pay') === 1 && r.conv.needsHuman === true, texto);
 }
 
 {
-  // (8) FIX DE POMPA (aclaración del dueño, 2026-11-04:
-  // «cuando yo vendo cemento no busco pump, solo pregunto
-  // para saber el mix que se va a usar»): el RESUMEN al
-  // cliente de la orden con TRAILER ya trae su total.
+  // (8) FIX DE POMPA (aclaración del dueño, 2026-11-04) CON LA
+  // REGLA «SIN PRECIO» (2026-12-04): el RESUMEN al cliente de
+  // la orden con TRAILER ya NO trae total — el total
+  // ($1,401.84) queda solo en la armada interna (verificado en
+  // el bloque «Trailer captura» al cerrar con «Efectivo»).
   const { ultimo } = hastaPagoTrailer('40000000060');
-  check('Fix pompa: el resumen al cliente de la orden con TRAILER trae su total ($1,401.84)',
-    ultimo.includes('Total: $1,401.84'), ultimo);
+  check('Fix pompa: el resumen al cliente de la orden con TRAILER NO trae total (sin precios al cliente)',
+    !ultimo.includes('Total:') && !/\$/.test(ultimo), ultimo);
 }
 {
-  // (8) BOOM: el resumen al cliente también trae el total.
+  // (8) BOOM: el resumen al cliente tampoco trae total.
   let conv = nuevaConv('40000000061', 'Cliente Boom Total');
   let r;
   for (const paso of ['Hola, necesito concreto', '7 yds', '4000 psi', 'No aire', 'Sí', 'Boom',
     '3069 forest ln Dallas tx', '20 de noviembre', '7:00', 'Am', 'Juan Perez', 'No tengo']) {
     r = turno(conv, paso); conv = r.conv;
   }
-  check('Fix pompa: el resumen al cliente de la orden con BOOM trae su total ($1,288.18)',
-    (r.d.texto || '').includes('Total: $1,288.18'), r.d.texto);
+  check('Fix pompa: el resumen al cliente de la orden con BOOM NO trae total (sin precios al cliente)',
+    !(r.d.texto || '').includes('Total: $1,288.18') && !/\$/.test(r.d.texto || ''), r.d.texto);
 }
 {
   // (8) Pedido EXPRESO de que JMP consiga la pompa, sin

@@ -6,8 +6,9 @@
 // - sin clave IA devuelve null SIEMPRE (los prompts quedan
 //   instalados pero el bot no los usa);
 // - con clave pero SIN prompt activo devuelve null;
-// - la validación de salida rechaza cualquier monto $ que no
-//   exista en los datos verificados de autoReply (PRECIOS_MIX).
+// - la validación de salida rechaza CUALQUIER monto $ (regla
+//   del dueño 2026-12-04 «Sin precio»: la IA nunca cotiza; la
+//   base de conocimiento ya no trae la tabla de precios).
 // Correr: node tests/prompts.test.js
 // ============================================================
 const fs = require('fs');
@@ -82,7 +83,9 @@ function check(nombre, cond, extra = '') {
   check('debeConsultarIA rechaza decisiones sin responder', ia.debeConsultarIA({ responder: false, intent: 'otro' }, 'text') === false);
 
   // ---------- Validación de la salida ----------
-  check('la validación acepta un precio verificado ($165)', ia.validarRespuestaIA('El mix 3500 psi cuesta $165 por yarda en Dallas.') !== null);
+  // Regla del dueño 2026-12-04 («Sin precio»): la validación
+  // rechaza CUALQUIER monto $ — antes aceptaba los de la tabla.
+  check('la validación RECHAZA cualquier monto $ (ni siquiera un precio de la tabla, $165)', ia.validarRespuestaIA('El mix 3500 psi cuesta $165 por yarda en Dallas.') === null);
   check('la validación RECHAZA un precio inventado ($999)', ia.validarRespuestaIA('El mix cuesta $999 por yarda.') === null);
   check('la validación rechaza la marca SIN_PROMPT', ia.validarRespuestaIA(ia.MARCA_SIN_PROMPT) === null);
   check('la validación rechaza textos de más de 700 caracteres', ia.validarRespuestaIA('x'.repeat(701)) === null);
@@ -90,7 +93,8 @@ function check(nombre, cond, extra = '') {
 
   // ---------- Base de conocimiento: sale de autoReply ----------
   const base = ia.baseConocimientoTexto();
-  check('la base trae los precios verificados ($160 y $180)', base.includes('$160') && base.includes('$180'));
+  check('la base NO trae precios (sin $160 ni $180: la IA no cotiza, regla «Sin precio»)',
+    !base.includes('$160') && !base.includes('$180') && base.includes('NUNCA da precios'));
   check('la base trae los taxes del 8.25%', base.includes('8.25'));
   check('la base trae el proceso de orden', base.toLowerCase().includes('método de pago'));
 
@@ -107,8 +111,12 @@ function check(nombre, cond, extra = '') {
   db.setPromptActivo(p2.id);
   ia.invalidarCachePrompts();
   ia.fijarTransporte(async () => 'Claro: el mix 3000 psi cuesta $160 por yarda en Dallas.');
+  const conPrecio = await ia.responderConPromptActivo({ texto: '¿Cuánto el 3000?', idioma: 'es' });
+  check('con prompt activo, una salida con precio se descarta (null): la IA no cotiza', conPrecio === null);
+
+  ia.fijarTransporte(async () => 'Claro, con gusto le ayudo con su pedido.');
   const buena = await ia.responderConPromptActivo({ texto: '¿Cuánto el 3000?', idioma: 'es' });
-  check('con prompt activo y salida válida responde', Boolean(buena && buena.texto.includes('$160')));
+  check('con prompt activo y salida válida (sin montos) responde', Boolean(buena && buena.texto.includes('con gusto')));
 
   ia.fijarTransporte(async () => 'El precio especial es $999 por yarda.');
   const inventado = await ia.responderConPromptActivo({ texto: '¿Precio?', idioma: 'es' });
@@ -127,7 +135,7 @@ function check(nombre, cond, extra = '') {
   ia.fijarTransporte(async (mensajes) => { mensajesVistos = mensajes; return 'Ok, anotado.'; });
   await ia.responderConPromptActivo({ texto: 'mensaje del cliente', idioma: 'es' });
   check('el sistema lleva el texto del prompt activo', Boolean(mensajesVistos && mensajesVistos[0].content.includes('Otro prompt de prueba.')));
-  check('el sistema lleva la base verificada', Boolean(mensajesVistos && mensajesVistos[0].content.includes('$160')));
+  check('el sistema lleva la base verificada (con la regla «Sin precio»)', Boolean(mensajesVistos && mensajesVistos[0].content.includes('NUNCA da precios')));
 
   // Limpieza: la suite no deja la capa encendida.
   ia.fijarTransporte(null);

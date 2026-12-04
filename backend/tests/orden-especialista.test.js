@@ -1,27 +1,29 @@
 // ============================================================
 // REGLA DEL DUEÑO (2026-12-04): TODA ORDEN COMPLETA PASA AL
-// ESPECIALISTA y EL PRECIO NO QUEDA FIRME HASTA QUE JESUS LO
-// AUTORICE. Contexto: Jesus vio en el panel la orden de un
-// cliente al que el bot le cotizó $165/yd (3500 PSI, su tabla)
-// y reclamó «diste precio sin consultar conmigo». Su decisión,
-// elegida por él en pantalla: «El bot puede cotizar la tabla,
-// pero al completar la orden la pasa al especialista» y «No
-// tienes que dar precio hasta que yo lo autorice».
+// ESPECIALISTA y EL PRECIO LO DA JESUS PERSONALMENTE.
+// Contexto: Jesus vio en el panel la orden de un cliente al
+// que el bot le cotizó $165/yd (3500 PSI, su tabla) y reclamó
+// «diste precio sin consultar conmigo». Primero decidió que
+// el bot podía cotizar la tabla pasando la orden al
+// especialista (así salió en vivo en f29282e8), y MINUTOS
+// DESPUÉS lo endureció a la corrección FINAL (11:24): «Sin
+// precio» / «El precio lo doy yo» — el bot ya NO cotiza ni
+// muestra NINGÚN precio ni total al cliente, en ningún paso.
 // La regla, aplicada:
 //  (1) Al completarse una orden (el punto único de
 //      completado de manejarFlujo, donde se registra la
 //      orden), la conversación queda needsHuman=true SIN
-//      excepción: con precio cotizado en el flujo y con más
-//      razón sin precio. La marca se pone en autoReply, en
-//      el punto de completado (el webhook la repite en su
+//      excepción. La marca se pone en autoReply, en el
+//      punto de completado (el webhook la repite en su
 //      paso 3b). Al completarse los documentos de tarjeta
 //      ya la ponía manejarDocsTarjeta: aquí se verifica que
 //      esa semántica sigue intacta.
-//  (2) El mensaje de cierre de orden completa NO presenta
-//      el precio como final/firme: muestra la cotización de
-//      la tabla y aclara que un especialista confirmará el
-//      precio final (resumenCliente con precios y
-//      textoCierreTrasOrden, ES y EN).
+//  (2) NINGÚN mensaje al cliente trae montos: ni el resumen
+//      (resumenCliente), ni el cierre (textoCierreTrasOrden),
+//      ni el total con tarjeta de crédito — los totales de
+//      la tabla quedan SOLO en la confirmación armada
+//      interna y en el registro de órdenes. El cierre dice
+//      que un especialista confirmará el precio final.
 // El arnés de turnos NO replica el paso 3b del webhook a
 // propósito: así las marcas needsHuman de (1) solo pueden
 // venir del propio punto de completado.
@@ -88,22 +90,22 @@ const GUION_DALLAS = [
   '1234 Main St, Dallas TX', 'Mañana', '10:00', 'Am', 'Carlos Ruiz', 'No tengo',
 ];
 
-// ---------- (a) Orden completada CON precio cotizado → especialista ----------
+// ---------- (a) Orden completada (Dallas) → especialista, SIN precios al cliente ----------
 {
   const { turnos, conv } = correr([...GUION_DALLAS, 'Efectivo'], 'Con Precio');
   const resumen = turnos[turnos.length - 2].d.texto || '';
   const cierre = turnos[turnos.length - 1];
-  check('A1 resumen muestra el total de la tabla ($1,732.00)',
-    resumen.includes('$1,732.00'), resumen.slice(0, 160));
+  check('A1 el resumen NO muestra ningún precio (sin $: el total de la tabla ya no va al cliente)',
+    !resumen.includes('$'), resumen.slice(0, 160));
   check('A2 el cierre trae la confirmación armada (la orden se completó)',
     !!cierre.d.confirmacionArmada);
   check('A3 la orden quedó en el registro de Orders',
     db.listOrders().filter((o) => o.conversationId === conv.id).length === 1);
-  check('A4 orden CON precio: la conversación quedó needsHuman=true',
+  check('A4 la conversación quedó needsHuman=true',
     cierre.conv.needsHuman === true, JSON.stringify(cierre.conv.needsHuman));
   check('A5 el cierre dice que un especialista confirmará el precio final',
     (cierre.d.texto || '').includes('confirmará el precio final'), (cierre.d.texto || '').slice(0, 200));
-  check('A6 el resumen con precios también lo aclara (no es precio firme)',
+  check('A6 el resumen también lo aclara (un especialista confirmará el precio final)',
     resumen.includes('confirmará el precio final'), resumen.slice(0, 200));
 }
 
@@ -130,16 +132,17 @@ const GUION_DALLAS = [
     db.listOrders().filter((o) => o.conversationId === conv.id).length === 1);
 }
 
-// ---------- (c) Cierre corto con CRÉDITO: total de la tabla + confirmación del especialista ----------
+// ---------- (c) Cierre corto con CRÉDITO: sin totales al cliente + confirmación del especialista ----------
 {
   const { turnos, conv } = correr([...GUION_DALLAS, 'Tarjeta de crédito'], 'Credito');
   const resumen = turnos[turnos.length - 2].d.texto || '';
   const cierre = turnos[turnos.length - 1];
   const textoCierre = cierre.d.texto || '';
-  check('C1 el resumen (orden mostrada en el paso del pago) trae el total base de la tabla ($1,732.00)',
-    resumen.includes('$1,732.00'), resumen.slice(0, 200));
-  check('C2 el cierre corto trae el total con tarjeta de crédito',
-    textoCierre.includes('Total con tarjeta de crédito') && textoCierre.includes('$1,801.28'),
+  check('C1 el resumen (orden mostrada en el paso del pago) NO trae ningún precio (sin $)',
+    !resumen.includes('$'), resumen.slice(0, 200));
+  check('C2 el cierre corto NO trae el total con tarjeta de crédito ni ningún $ (solo la nota del 4% sin dinero)',
+    !textoCierre.includes('Total con tarjeta de crédito') && !textoCierre.includes('$') &&
+      textoCierre.includes('cargo por procesamiento del 4%'),
     textoCierre.slice(0, 240));
   check('C3 el cierre corto NO presenta el precio como firme: el especialista confirmará el precio final',
     textoCierre.includes('confirmará el precio final'), textoCierre.slice(0, 240));
@@ -190,8 +193,8 @@ const GUION_DALLAS = [
   ], 'English Order');
   const cierre = turnos[turnos.length - 1];
   const textos = turnos.map((t) => t.d.texto || '');
-  check('E1 EN: algún mensaje trae el total de la tabla ($1,558.80)',
-    textos.some((t) => t.includes('$1,558.80')));
+  check('E1 EN: NINGÚN mensaje trae precios (sin $ en todo el flujo en inglés)',
+    textos.every((t) => !t.includes('$')));
   check('E2 EN: el cierre dice que un especialista confirmará el precio final',
     (cierre.d.texto || '').includes('will confirm the final price'), (cierre.d.texto || '').slice(0, 200));
   check('E3 EN: orden completada queda needsHuman=true',

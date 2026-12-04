@@ -87,63 +87,81 @@ function correr(script, nombre = 'Cliente Ronda2') {
 const textosDe = (turnos) => turnos.map((t) => t.d.texto || '');
 
 // ---------- 1. LA COMA EN LA DIRECCIÓN ----------
-// J01: 3000 sin aire, 10 yds, «1234 Main St, Dallas TX» → $1,732.00
+// J01: 3000 sin aire, 10 yds, «1234 Main St, Dallas TX» → total
+// interno $1,732.00 (con la regla «Sin precio» del 2026-12-04
+// el total vive SOLO en la armada interna; al cliente, sin $)
 {
   const { turnos } = correr(['Hola, necesito concreto', '10 yardas', '3000 psi', 'Sin aire', 'No pompa',
     '1234 Main St, Dallas TX', 'Mañana', '10:00', 'Am', 'Carlos Ruiz', 'No tengo', 'Efectivo']);
   const resumen = turnos[turnos.length - 2].d.texto || '';
   const cierre = turnos[turnos.length - 1].d.texto || '';
-  check('J01 resumen con total $1,732.00 (coma)', resumen.includes('$1,732.00'), resumen.slice(0, 140));
+  check('J01 resumen SIN precio al cliente y total $1,732.00 solo en la armada interna (coma)',
+    !resumen.includes('$') &&
+    (turnos[turnos.length - 1].d.confirmacionArmada || '').includes('Total: $1,732.00'),
+    resumen.slice(0, 140));
   check('J01 cierre con número de orden', cierre.includes('número de orden'));
   check('J01 dirección guardada conserva Dallas',
     !!(turnos[5].datos && /Dallas/.test(turnos[5].datos.direccion || '')),
     turnos[5].datos ? turnos[5].datos.direccion : 'sin datos en el turno');
 }
-// J02: 4000 con aire, 6 yds, «789 Pine St, Dallas TX» → $1,104.15
+// J02: 4000 con aire, 6 yds, «789 Pine St, Dallas TX» → total interno $1,104.15
 {
   const { turnos } = correr(['Hola, necesito concreto', '6 yardas', '4000 psi', 'Con aire', 'No pompa',
     '789 Pine St, Dallas TX', 'Mañana', '11:00', 'Am', 'Luis Peña', 'No tengo', 'Efectivo']);
   const resumen = turnos[turnos.length - 2].d.texto || '';
-  check('J02 resumen con total $1,104.15 (coma)', resumen.includes('$1,104.15'), resumen.slice(0, 140));
+  check('J02 resumen SIN precio al cliente y total $1,104.15 solo en la armada interna (coma)',
+    !resumen.includes('$') &&
+    (turnos[turnos.length - 1].d.confirmacionArmada || '').includes('Total: $1,104.15'),
+    resumen.slice(0, 140));
 }
-// J03: EN, 5000 psi, 8 yds, «500 Elm St, Dallas TX» → $1,558.80 + order number
+// J03: EN, 5000 psi, 8 yds, «500 Elm St, Dallas TX» → total interno $1,558.80 + order number
 {
   const { turnos } = correr(['Hi, I need concrete', '8 yards', '5000 psi', 'No air', 'No pump',
     '500 Elm St, Dallas TX', 'Tomorrow', '10:00', 'Am', 'John Smith', "I don't have one", 'Cash']);
   const textos = textosDe(turnos);
-  check('J03 total $1,558.80 (coma, EN)', textos.some((t) => t.includes('$1,558.80')));
+  check('J03 ningún texto al cliente trae $ y el total $1,558.80 queda solo en la armada (coma, EN)',
+    textos.every((t) => !t.includes('$')) &&
+    (turnos[turnos.length - 1].d.confirmacionArmada || '').includes('Total: $1,558.80'));
   check('J03 order number (EN)', textos.some((t) => /order number/i.test(t)));
 }
-// J04: 10 yardas plus, 3500 psi, «222 Oak Ave, Dallas TX» → ~$1,786.13
+// J04: 10 yardas plus, 3500 psi, «222 Oak Ave, Dallas TX» → total interno ~$1,786.13
 {
   const { turnos } = correr(['Hola, necesito concreto', '10 yardas plus', '3500 psi', 'Sin aire', 'No pompa',
     '222 Oak Ave, Dallas TX', 'Mañana', '9:00', 'Am', 'Pedro Lima', 'No tengo', 'Efectivo']);
   const resumen = turnos[turnos.length - 2].d.texto || '';
-  check('J04 resumen con total ~$1,786.13 (plus, coma)', resumen.includes('$1,786.1'), resumen.slice(0, 140));
+  check('J04 resumen SIN precio al cliente y total ~$1,786.13 solo en la armada interna (plus, coma)',
+    !resumen.includes('$') &&
+    (turnos[turnos.length - 1].d.confirmacionArmada || '').includes('Total: $1,786.1'),
+    resumen.slice(0, 140));
 }
-// J07: trailer pump (mix 50-50 = base 4000 + $5), «900 River Rd, Dallas TX» → ~$1,894.38
+// J07: trailer pump (mix 50-50 = base 4000 + $5), «900 River Rd, Dallas TX» → total interno ~$1,894.38
 {
   const { turnos } = correr(['Hola, necesito concreto', '10 yardas', '4000 psi', 'Sin aire', 'Voy a usar trailer pump',
     '900 River Rd, Dallas TX', 'Mañana', '10:00', 'Am', 'Mario Soto', 'No tengo', 'Efectivo']);
   const textos = textosDe(turnos);
-  check('J07 total ~$1,894.38 (trailer 50-50, coma)', textos.some((t) => t.includes('$1,894.3')));
+  check('J07 ningún texto al cliente trae $ y el total ~$1,894.38 queda solo en la armada (trailer 50-50, coma)',
+    textos.every((t) => !t.includes('$')) &&
+    (turnos[turnos.length - 1].d.confirmacionArmada || '').includes('Total: $1,894.3'));
   check('J07 el mix quedó «Trailer pump mix 50-50»',
     !!(turnos[4].datos && turnos[4].datos.mix === 'Trailer pump mix 50-50'),
     turnos[4].datos ? String(turnos[4].datos.mix) : 'sin datos en el turno');
 }
-// D1 (guarda): SIN coma sigue dando el mismo total
+// D1 (guarda): SIN coma la orden se muestra igual (sin precio
+// al cliente con la regla nueva; la orden llega al pago)
 {
   const { turnos } = correr(['Hola, necesito concreto', '10 yardas', '3000 psi', 'Sin aire', 'No pompa',
     '1234 Main St Dallas TX', 'Mañana', '10:00', 'Am', 'Test Case', 'No tengo']);
   const textos = textosDe(turnos);
-  check('D1 sin coma: total $1,732.00', textos.some((t) => t.includes('$1,732.00')));
+  check('D1 sin coma: la orden se muestra sin $ y llega a la pregunta de pago',
+    textos.every((t) => !t.includes('$')) && textos.some((t) => t.includes('¿Cómo va a pagar')));
 }
-// D3: coma + ZIP «1234 Main St, Dallas, TX 75234» → total y ZIP conservado
+// D3: coma + ZIP «1234 Main St, Dallas, TX 75234» → orden mostrada y ZIP conservado
 {
   const { turnos } = correr(['Hola, necesito concreto', '10 yardas', '3000 psi', 'Sin aire', 'No pompa',
     '1234 Main St, Dallas, TX 75234', 'Mañana', '10:00', 'Am', 'Test Case', 'No tengo']);
   const textos = textosDe(turnos);
-  check('D3 coma+ZIP: total $1,732.00', textos.some((t) => t.includes('$1,732.00')));
+  check('D3 coma+ZIP: la orden se muestra sin $ y llega a la pregunta de pago',
+    textos.every((t) => !t.includes('$')) && textos.some((t) => t.includes('¿Cómo va a pagar')));
   check('D3 dirección guardada conserva el ZIP 75234',
     !!(turnos[5].datos && /75234/.test(turnos[5].datos.direccion || '')),
     turnos[5].datos ? turnos[5].datos.direccion : 'sin datos en el turno');
@@ -220,7 +238,9 @@ const textosDe = (turnos) => turnos.map((t) => t.d.texto || '');
     !turnoHora.includes('El especialista no le contestó'), turnoHora.slice(0, 120));
   check('J15 ningún turno usa la frase de retomada',
     !textos.some((t) => t.includes('El especialista no le contestó')));
-  check('J15 el resumen mantiene el total $1,786.13', textos.some((t) => t.includes('$1,786.13')));
+  check('J15 ningún texto al cliente trae $ y el total $1,786.13 queda solo en la armada interna',
+    textos.every((t) => !t.includes('$')) &&
+    (turnos[turnos.length - 1].d.confirmacionArmada || '').includes('Total: $1,786.13'));
   check('J15 la orden cierra con número de orden', textos.some((t) => t.includes('número de orden')));
   check('J15 domingoEspecial quedó marcado en el flujo',
     turnos.some((t) => t.datos && t.datos.domingoEspecial === true));
