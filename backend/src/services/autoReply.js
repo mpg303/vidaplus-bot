@@ -4004,8 +4004,11 @@ function entradaRegistroOrden(conversacion, datos, confirmacionArmada) {
 function resumenCliente(datos, nombre, idioma = 'es') {
   const n = nombre && nombre !== '' ? ` ${nombre}` : '';
   // Precios de la orden (ronda 11): si la tabla permite el
-  // total, el resumen lo trae (ya no se dice «le confirmamos
-  // el precio» cuando el precio YA va en la orden).
+  // total, el resumen lo trae como COTIZACIÓN de la tabla.
+  // REGLA DEL DUEÑO (2026-12-04): el precio NO se presenta
+  // como final/firme — el cierre aclara que el precio final
+  // lo confirma un especialista (Jesus lo autoriza); sin
+  // total calculable ya se dice «le confirmamos el precio».
   const bloquePrecios = bloquePreciosResumen(datos, idioma);
   // Total final con el 4% si paga con crédito (ronda 14).
   const bloqueCredito = bloqueTotalCredito(datos, idioma);
@@ -4020,7 +4023,7 @@ function resumenCliente(datos, nombre, idioma = 'es') {
       `• Day: ${fechaConDiaSemana(datos.fecha, 'en')} — ${datos.hora}\n` +
       (datos.pago ? `• Payment: ${pagoDisplay(datos.pago, idioma)}\n` : '') +
       (bloquePrecios
-        ? `\n${bloquePrecios}\n` + (bloqueCredito ? `${bloqueCredito}\n` : '') + `A specialist will help you right here. 🙏\n`
+        ? `\n${bloquePrecios}\n` + (bloqueCredito ? `${bloqueCredito}\n` : '') + `A specialist will confirm the final price with you right here. 🙏\n`
         : `\nWe'll confirm price and availability right away. ` +
           `A specialist will help you right here. 🙏\n`) +
       // (Sin línea de «pago por adelantado»: no es regla
@@ -4042,7 +4045,7 @@ function resumenCliente(datos, nombre, idioma = 'es') {
     `• Día: ${fechaConDiaSemana(datos.fecha, 'es')} — ${datos.hora}\n` +
     (datos.pago ? `• Pago: ${datos.pago}\n` : '') +
     (bloquePrecios
-      ? `\n${bloquePrecios}\n` + (bloqueCredito ? `${bloqueCredito}\n` : '') + `Un especialista le atiende por aquí mismo. 🙏\n`
+      ? `\n${bloquePrecios}\n` + (bloqueCredito ? `${bloqueCredito}\n` : '') + `Un especialista le confirmará el precio final por aquí mismo. 🙏\n`
       : `\nLe confirmamos precio y disponibilidad en seguida. ` +
         `Un especialista le atiende por aquí mismo. 🙏\n`) +
     // (Sin línea de «pago por adelantado»: no es regla
@@ -4066,6 +4069,10 @@ function resumenCliente(datos, nombre, idioma = 'es') {
  * general, corrección del dueño 2026-11-04). La orden
  * completa, con «Pago:» y totales, queda en la confirmación
  * armada para el dueño.
+ * REGLA DEL DUEÑO (2026-12-04): este cierre tampoco presenta
+ * el precio como final/firme: su línea final dice que un
+ * especialista confirmará el precio final (lo autoriza
+ * Jesus), igual que en resumenCliente.
  */
 function textoCierreTrasOrden(datos, nombre, idioma = 'es') {
   const n = nombre && nombre !== '' ? ` ${nombre}` : '';
@@ -4075,7 +4082,7 @@ function textoCierreTrasOrden(datos, nombre, idioma = 'es') {
       (datos.numeroOrden ? `\nYour order number is *${datos.numeroOrden}*.` : '') +
       (notaMetodoPago(datos.pago, 'en') ? `\n${notaMetodoPago(datos.pago, 'en')}` : '') +
       (bloqueTotalCredito(datos, 'en') ? `\n${bloqueTotalCredito(datos, 'en')}` : '') +
-      `\nA specialist will help you right here. 🙏`
+      `\nA specialist will confirm the final price with you right here. 🙏`
     );
   }
   return (
@@ -4083,7 +4090,7 @@ function textoCierreTrasOrden(datos, nombre, idioma = 'es') {
     (datos.numeroOrden ? `\nSu número de orden es el *${datos.numeroOrden}*.` : '') +
     (notaMetodoPago(datos.pago, 'es') ? `\n${notaMetodoPago(datos.pago, 'es')}` : '') +
     (bloqueTotalCredito(datos, 'es') ? `\n${bloqueTotalCredito(datos, 'es')}` : '') +
-    `\nUn especialista le atiende por aquí mismo. 🙏`
+    `\nUn especialista le confirmará el precio final por aquí mismo. 🙏`
   );
 }
 
@@ -5217,6 +5224,17 @@ function manejarFlujo(conversacion, textoCliente, esNuevo, intentDetectado) {
     try {
       db.registrarOrden(entradaRegistroOrden(conversacion, datos, confirmacionArmada));
     } catch {}
+    // REGLA DEL DUEÑO (2026-12-04): TODA orden que se completa
+    // pasa al especialista, SIN excepción — también si el
+    // precio ya se cotizó en el flujo, y con más razón si no
+    // se dio precio: el precio no queda firme hasta que Jesus
+    // lo autorice. La marca se pone AQUÍ, en el punto único
+    // de completado, para que no dependa de que el envío del
+    // cierre salga bien (el webhook la repite en su paso 3b,
+    // sin efecto adicional). Al completarse los documentos
+    // de tarjeta, la marca ya la pone manejarDocsTarjeta.
+    db.setNeedsHuman(conversacion.id, true);
+    conversacion.needsHuman = true;
     // Ronda 11: si la orden ya se le mostró al cliente al
     // llegar al paso del pago (la orden va primero), el cierre
     // al responder el método es corto y no repite la orden.
